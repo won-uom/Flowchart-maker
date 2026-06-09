@@ -22,7 +22,8 @@ var COLORS = {
 var NODE_STYLE = {
   process: { width: 180, height: 72, fontSize: 16, lineHeight: 22 },
   terminator: { width: 180, height: 72, fontSize: 16, lineHeight: 22 },
-  decision: { width: 200, height: 120, fontSize: 16 }
+  decision: { width: 200, height: 120, fontSize: 16 },
+  screenCode: { fontSize: 13 }
 };
 
 function solid(color, opacity) {
@@ -459,13 +460,13 @@ async function createScreenPill(code, url) {
   pill.counterAxisAlignItems = "CENTER";
   pill.paddingLeft = 8;
   pill.paddingRight = 8;
-  pill.paddingTop = 3;
-  pill.paddingBottom = 3;
-  pill.cornerRadius = 8;
+  pill.paddingTop = 4;
+  pill.paddingBottom = 4;
+  pill.cornerRadius = 10;
   pill.fills = [solid(COLORS.blue)];
   pill.strokes = [];
 
-  var text = await createTextNode(code, 10, "Semi Bold", COLORS.white);
+  var text = await createTextNode(code, NODE_STYLE.screenCode.fontSize, "Semi Bold", COLORS.white);
   pill.appendChild(text);
   setHyperlink(pill, url);
   setHyperlink(text, url);

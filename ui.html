@@ -995,9 +995,9 @@ D4 -->|오류| E1
 
         // Screen code badge — matches opaque COLORS.blue (#457AF2)
         if (n.screenCode) {
-          var bw2 = n.screenCode.length * 4.6 + 8;
-          parts.push('<rect x="'+(n.x+3)+'" y="'+(n.y-7)+'" width="'+bw2+'" height="11" rx="3" fill="#457AF2"/>');
-          parts.push('<text x="'+(n.x+7)+'" y="'+(n.y-1.5)+'" fill="white" font-size="5.5" font-family="Inter,sans-serif">'+esc(n.screenCode)+'</text>');
+          var bw2 = n.screenCode.length * 5.4 + 10;
+          parts.push('<rect x="'+(n.x+3)+'" y="'+(n.y-8)+'" width="'+bw2+'" height="13" rx="4" fill="#5982FF"/>');
+          parts.push('<text x="'+(n.x+8)+'" y="'+(n.y-1.5)+'" fill="white" font-size="6.2" font-weight="600" font-family="Inter,sans-serif">'+esc(n.screenCode)+'</text>');
         }
       });
 

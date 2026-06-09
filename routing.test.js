@@ -39,6 +39,7 @@ const api = context.routingApi;
 const options = { gapX: 110, gapY: 70, roundValues: true };
 
 assert.equal(api.NODE_STYLE.process.fontSize, 16);
+assert.equal(api.NODE_STYLE.screenCode.fontSize, 13);
 assert.deepEqual(
   JSON.parse(JSON.stringify(api.NODE_STYLE.process)),
   JSON.parse(JSON.stringify(api.NODE_STYLE.terminator)),
