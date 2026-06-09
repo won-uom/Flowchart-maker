@@ -920,29 +920,6 @@ D4 -->|오류| E1
       return best;
     }
 
-    function placePreviewDestinationLabel(label, from, to, context) {
-      var width = Math.max(14, label.length * 3.8 + 7), height = 11;
-      var fromCenter = previewCenter(from);
-      var toCenter = previewCenter(to);
-      var x, y;
-      if (fromCenter.x < to.x) {
-        x = to.x - width / 2 - 4;
-        y = toCenter.y;
-      } else if (fromCenter.x > to.x + to.w) {
-        x = to.x + to.w + width / 2 + 4;
-        y = toCenter.y;
-      } else if (fromCenter.y < to.y) {
-        x = toCenter.x;
-        y = to.y - height / 2 - 4;
-      } else {
-        x = toCenter.x;
-        y = to.y + to.h + height / 2 + 4;
-      }
-      var box = {x:x-width/2,y:y-height/2,w:width,h:height};
-      context.labels.push(box);
-      return {x:x,y:y,box:box,score:0};
-    }
-
     function renderPreview(code) {
       var box = document.getElementById('preview-box');
       var empty = document.getElementById('preview-empty');
@@ -966,11 +943,7 @@ D4 -->|오류| E1
         return {
           edge: e,
           points: points,
-          label: e.label
-            ? (e.outCount > 1
-              ? placePreviewDestinationLabel(e.label, byId[e.from], byId[e.to], routingContext)
-              : placePreviewLabel(e.label, points, routingContext))
-            : null
+          label: e.label ? placePreviewLabel(e.label, points, routingContext) : null
         };
       });
       dims.th = Math.max(dims.th, routingContext.bottom + parsed.edges.length * 4 + 18);
