@@ -544,10 +544,14 @@ D4 -->|오류| E1
       nodes.forEach(function(n) {
         var lines = n.label.split('\n');
         var maxC = Math.max.apply(null, lines.map(function(l) { return l.length; }));
-        n.w = Math.max(52, Math.min(110, maxC * 5 + 18));
-        n.h = n.type === 'decision'
-          ? Math.max(36, lines.length * 10 + 20)
-          : Math.max(24, lines.length * 10 + 12);
+        if (n.type === 'decision') {
+          // Fixed size in preview (matches 130×88 in code.js)
+          n.w = 58;
+          n.h = 40;
+        } else {
+          n.w = Math.max(52, Math.min(110, maxC * 5 + 18));
+          n.h = Math.max(24, lines.length * 10 + 12);
+        }
       });
 
       var ranks = {};
@@ -616,7 +620,7 @@ D4 -->|오류| E1
 
       var parts = [];
 
-      // Edges
+      // Edges — orthogonal routing mirroring connectorPoints logic in code.js
       parsed.edges.forEach(function(e) {
         var f = byId[e.from], t = byId[e.to];
         if (!f || !t) return;
@@ -630,9 +634,37 @@ D4 -->|오류| E1
           sx = fcx; sy = fcy < tcy ? f.y + f.h : f.y;
           ex = tcx; ey = fcy < tcy ? t.y : t.y + t.h;
         }
-        var dash = e.dashed ? ' stroke-dasharray="5,3"' : '';
-        parts.push('<line x1="'+sx+'" y1="'+sy+'" x2="'+ex+'" y2="'+ey+'" stroke="#5A6C90" stroke-width="1.2"'+dash+' marker-end="url(#arr)"/>');
 
+        var pathD, lx, ly;
+        if (f.rank > t.rank) {
+          // Backward: route below both nodes
+          var byY = Math.max(f.y + f.h, t.y + t.h) + 10;
+          pathD = 'M'+sx+','+sy+' L'+sx+','+byY+' L'+ex+','+byY+' L'+ex+','+ey;
+          lx = (sx + ex) / 2; ly = byY;
+        } else if (Math.abs(sy - ey) <= 8) {
+          // Same row: straight line
+          pathD = 'M'+sx+','+sy+' L'+ex+','+ey;
+          lx = (sx + ex) / 2; ly = sy;
+        } else if (sx < ex) {
+          // Forward LR: short stub then turn
+          var stX = sx + Math.min(12, Math.round((ex - sx) * 0.25));
+          pathD = 'M'+sx+','+sy+' L'+stX+','+sy+' L'+stX+','+ey+' L'+ex+','+ey;
+          lx = (stX + ex) / 2; ly = ey;
+        } else {
+          // TB or right-to-left: midpoint elbow
+          var mX = (sx + ex) / 2;
+          pathD = 'M'+sx+','+sy+' L'+mX+','+sy+' L'+mX+','+ey+' L'+ex+','+ey;
+          lx = (mX + ex) / 2; ly = ey;
+        }
+
+        var dash = e.dashed ? ' stroke-dasharray="5,3"' : '';
+        parts.push('<path d="'+pathD+'" fill="none" stroke="#5A6C90" stroke-width="1.2"'+dash+' marker-end="url(#arr)"/>');
+
+        if (e.label) {
+          var lw = e.label.length * 3.8 + 6;
+          parts.push('<rect x="'+(lx - lw/2)+'" y="'+(ly-7)+'" width="'+lw+'" height="10" rx="2" fill="#8C9BAB" opacity="0.9"/>');
+          parts.push('<text x="'+lx+'" y="'+ly+'" text-anchor="middle" dominant-baseline="central" fill="white" font-size="5.5" font-family="Inter,sans-serif">'+esc(e.label)+'</text>');
+        }
       });
 
       // Nodes (drawn after edges so they're on top)

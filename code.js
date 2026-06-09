@@ -238,8 +238,10 @@ function measureNode(node) {
     height = Math.max(48, lines.length * 20 + 28);
   }
   if (node.type === "decision") {
-    width = Math.max(120, Math.min(190, maxChars * 9 + 58));
-    height = Math.max(88, lines.length * 22 + 54);
+    // Fixed size: text adapts (font reduction + wrapping) inside the diamond
+    node.width = 130;
+    node.height = 88;
+    return;
   }
 
   node.width = width;
@@ -359,6 +361,32 @@ async function createScreenPill(code, url) {
   return pill;
 }
 
+// Creates a text node sized to fit inside a diamond.
+// Tries font sizes 13 → 11 → 10 → 9, wrapping at the diamond's usable width.
+async function createDecisionLabel(label, nodeWidth, nodeHeight) {
+  var maxW = Math.round(nodeWidth * 0.56);   // usable width inside the rhombus
+  var maxH = Math.round(nodeHeight * 0.50);  // usable height inside the rhombus
+  var fontSizes = [13, 11, 10, 9];
+  var result = null;
+
+  for (var i = 0; i < fontSizes.length; i++) {
+    if (result) result.remove();
+    var t = figma.createText();
+    t.fontName = await loadFont("Medium");
+    t.fontSize = fontSizes[i];
+    t.textAlignHorizontal = "CENTER";
+    t.textAlignVertical = "CENTER";
+    t.fills = [solid(COLORS.text)];
+    // Fix width so long labels wrap; height auto-adjusts
+    t.textAutoResize = "HEIGHT";
+    t.resize(maxW, 24);
+    t.characters = normalizeLabel(label);
+    result = t;
+    if (t.height <= maxH) break;
+  }
+  return result;
+}
+
 async function createNodeFrame(node, options) {
   var frame = figma.createFrame();
   frame.name = node.id + "." + node.type;
@@ -406,7 +434,13 @@ async function createNodeFrame(node, options) {
     diamond.y = 4;
   }
 
-  var label = await createTextNode(normalizeLabel(node.label), 13, "Medium", COLORS.text);
+  var label;
+  if (node.type === "decision") {
+    // Auto-fitting text: shrinks font and wraps to stay inside the diamond
+    label = await createDecisionLabel(node.label, node.width, node.height);
+  } else {
+    label = await createTextNode(normalizeLabel(node.label), 13, "Medium", COLORS.text);
+  }
   label.name = node.id + "_text";
   frame.appendChild(label);
   return frame;
@@ -450,8 +484,7 @@ function connectorPoints(from, to) {
   var toCenter = { x: to.x + to.width / 2, y: to.y + to.height / 2 };
   var fromCenter = { x: from.x + from.width / 2, y: from.y + from.height / 2 };
 
-  // Backwards connection (higher rank → lower rank): route below both nodes
-  // to avoid crossing through the flowchart horizontally.
+  // Backwards connection: route below both nodes
   if (from.rank != null && to.rank != null && from.rank > to.rank) {
     var srcPt = { x: fromCenter.x, y: from.y + from.height };
     var dstPt = { x: toCenter.x, y: to.y + to.height };
@@ -461,17 +494,24 @@ function connectorPoints(from, to) {
 
   var start = getAnchor(from, toCenter);
   var end = getAnchor(to, fromCenter);
-  var points = [start];
 
-  if (Math.abs(start.y - end.y) < 8 || Math.abs(start.x - end.x) < 8) {
-    points.push(end);
-  } else {
-    var midX = (start.x + end.x) / 2;
-    points.push({ x: midX, y: start.y });
-    points.push({ x: midX, y: end.y });
-    points.push(end);
+  // Same row (≤16 px Y diff): straight horizontal line — no unnecessary bend
+  if (Math.abs(start.y - end.y) <= 16) return [start, end];
+  // Same column (≤16 px X diff): straight vertical line
+  if (Math.abs(start.x - end.x) <= 16) return [start, end];
+
+  // LR forward connection: exit with a short stub (not midpoint).
+  // All branches from the same source node exit at the same X, so using a
+  // fixed short stub keeps the overlapping segment minimal and the elbow
+  // predictably close to the source — avoiding long crossing segments.
+  if (start.x < end.x) {
+    var stubX = start.x + Math.min(36, Math.round((end.x - start.x) * 0.25));
+    return [start, { x: stubX, y: start.y }, { x: stubX, y: end.y }, end];
   }
-  return points;
+
+  // TB layout or rightward-to-left: use midpoint elbow
+  var midX = (start.x + end.x) / 2;
+  return [start, { x: midX, y: start.y }, { x: midX, y: end.y }, end];
 }
 
 function lineSvg(points, dashed) {
@@ -526,7 +566,7 @@ async function createEdgeLabel(label, x, y, root, options) {
   pill.cornerRadius = 4;
   pill.fills = [solid(COLORS.gray, 0.78)];
   pill.strokes = [];
-  var text = await createTextNode(label, 11, "Semi Bold", COLORS.white);
+  var text = await createTextNode(label, 14, "Semi Bold", COLORS.white);
   pill.appendChild(text);
   root.appendChild(pill);
   pill.x = roundValue(x - pill.width / 2, options);
@@ -545,8 +585,16 @@ async function createVectorEdge(edge, nodesById, root, options) {
   root.appendChild(node);
   node.x = roundValue(data.x, options);
   node.y = roundValue(data.y, options);
-  var mid = points[Math.floor(points.length / 2)];
-  await createEdgeLabel(edge.label, mid.x, mid.y - 12, root, options);
+  // Place label near the midpoint of the longest (last horizontal) segment.
+  // For stub routing [start, elbowA, elbowB, end], the longest segment is
+  // elbowB→end; place label at its midpoint.
+  var labelPt;
+  if (points.length === 4) {
+    labelPt = { x: (points[2].x + points[3].x) / 2, y: (points[2].y + points[3].y) / 2 };
+  } else {
+    labelPt = points[Math.floor(points.length / 2)];
+  }
+  await createEdgeLabel(edge.label, labelPt.x, labelPt.y - 12, root, options);
 }
 
 // Tries native connectors first (works in FigJam); falls back to vector SVG if unavailable.
