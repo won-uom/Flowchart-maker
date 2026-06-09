@@ -199,28 +199,58 @@ function parseFlow(code, extraMap) {
 function assignRanks(flow) {
   var nodeById = {};
   var incoming = {};
+  var outgoing = {};
+  var processed = {};
   flow.nodes.forEach(function (node) {
     node.rank = 0;
     nodeById[node.id] = node;
     incoming[node.id] = 0;
+    outgoing[node.id] = [];
   });
 
   flow.edges.forEach(function (edge) {
-    if (!edge.dashed && incoming[edge.to] != null) incoming[edge.to] += 1;
+    edge.feedback = false;
+    if (edge.dashed || !nodeById[edge.from] || !nodeById[edge.to]) return;
+    incoming[edge.to] += 1;
+    outgoing[edge.from].push(edge);
   });
 
-  flow.nodes.forEach(function (node) {
-    if (incoming[node.id] === 0) node.rank = 0;
-  });
+  var remaining = flow.nodes.length;
+  while (remaining > 0) {
+    var ready = flow.nodes.filter(function (node) {
+      return !processed[node.id] && incoming[node.id] === 0;
+    }).sort(function (a, b) { return a.order - b.order; });
 
-  for (var pass = 0; pass < flow.nodes.length + 4; pass += 1) {
-    flow.edges.forEach(function (edge) {
-      var from = nodeById[edge.from];
-      var to = nodeById[edge.to];
-      if (!from || !to || edge.dashed) return;
-      if (to.rank <= from.rank) to.rank = from.rank + 1;
+    // A cycle has no zero-indegree node. Break it at the earliest declared
+    // node and mark edges that return to processed nodes as feedback routes.
+    if (!ready.length) {
+      ready = flow.nodes.filter(function (node) {
+        return !processed[node.id];
+      }).sort(function (a, b) { return a.order - b.order; }).slice(0, 1);
+    }
+
+    ready.forEach(function (node) {
+      if (processed[node.id]) return;
+      processed[node.id] = true;
+      remaining -= 1;
+      outgoing[node.id].forEach(function (edge) {
+        var to = nodeById[edge.to];
+        if (processed[to.id]) {
+          edge.feedback = true;
+          return;
+        }
+        to.rank = Math.max(to.rank, node.rank + 1);
+        incoming[to.id] = Math.max(0, incoming[to.id] - 1);
+      });
     });
   }
+
+  flow.edges.forEach(function (edge) {
+    var from = nodeById[edge.from];
+    var to = nodeById[edge.to];
+    if (!from || !to) return;
+    if (edge.dashed || to.rank <= from.rank) edge.feedback = true;
+  });
 }
 
 function measureNode(node) {
@@ -253,7 +283,9 @@ function layoutFlow(flow, options) {
   flow.nodes.forEach(measureNode);
 
   var ranks = {};
+  var nodeById = {};
   flow.nodes.forEach(function (node) {
+    nodeById[node.id] = node;
     if (!ranks[node.rank]) ranks[node.rank] = [];
     ranks[node.rank].push(node);
   });
@@ -266,6 +298,9 @@ function layoutFlow(flow, options) {
   var gapY = Number(options.gapY) || 70;
   var marginX = 80;
   var marginY = 112;
+  var baseCenterY = marginY + Math.max.apply(null, flow.nodes.map(function (node) {
+    return node.height;
+  })) / 2;
   var rankKeys = Object.keys(ranks).map(Number).sort(function (a, b) { return a - b; });
   var rankX = {};
   var cursorX = marginX;
@@ -279,26 +314,72 @@ function layoutFlow(flow, options) {
     cursorX += maxW + gapX;
   });
 
-  var maxHeight = 0;
-  rankKeys.forEach(function (rank) {
-    var column = ranks[rank];
-    var totalH = column.reduce(function (sum, node) { return sum + node.height; }, 0) + Math.max(0, column.length - 1) * gapY;
-    if (totalH > maxHeight) maxHeight = totalH;
+  var incomingByNode = {};
+  flow.nodes.forEach(function (node) { incomingByNode[node.id] = []; });
+  flow.edges.forEach(function (edge) {
+    var from = nodeById[edge.from];
+    var to = nodeById[edge.to];
+    if (!from || !to || edge.feedback || from.rank >= to.rank) return;
+    incomingByNode[to.id].push(from);
   });
 
-  rankKeys.forEach(function (rank) {
+  var maxBottom = marginY;
+  rankKeys.forEach(function (rank, rankIndex) {
     var column = ranks[rank];
-    var totalH = column.reduce(function (sum, node) { return sum + node.height; }, 0) + Math.max(0, column.length - 1) * gapY;
-    var y = marginY + Math.max(0, (maxHeight - totalH) / 2);
+    if (rankIndex === 0) {
+      var firstY = baseCenterY - column[0].height / 2;
+      column.forEach(function (node) {
+        node.x = rankX[rank];
+        node.y = firstY;
+        node.desiredCenterY = firstY + node.height / 2;
+        firstY += node.height + gapY;
+        maxBottom = Math.max(maxBottom, node.y + node.height);
+      });
+      return;
+    }
+
+    column.forEach(function (node) {
+      var predecessors = incomingByNode[node.id];
+      if (predecessors.length) {
+        var centers = predecessors.map(function (pred) {
+          return pred.y + pred.height / 2;
+        }).sort(function (a, b) { return a - b; });
+        node.desiredCenterY = centers[Math.floor(centers.length / 2)];
+      } else {
+        node.desiredCenterY = baseCenterY + node.order * 4;
+      }
+    });
+    column.sort(function (a, b) {
+      return a.desiredCenterY === b.desiredCenterY
+        ? a.order - b.order
+        : a.desiredCenterY - b.desiredCenterY;
+    });
+
+    var previousBottom = marginY - gapY;
     column.forEach(function (node) {
       node.x = rankX[rank];
-      node.y = y;
-      y += node.height + gapY;
+      node.y = Math.max(node.desiredCenterY - node.height / 2, previousBottom + gapY);
+      previousBottom = node.y + node.height;
+    });
+
+    // Move the column upward when collision resolution pushed it farther down
+    // than necessary, while keeping the top header margin intact.
+    for (var idx = column.length - 2; idx >= 0; idx -= 1) {
+      var current = column[idx];
+      var next = column[idx + 1];
+      current.y = Math.min(current.y, next.y - gapY - current.height);
+    }
+    if (column.length && column[0].y < marginY) {
+      var shift = marginY - column[0].y;
+      column.forEach(function (node) { node.y += shift; });
+    }
+    column.forEach(function (node) {
+      maxBottom = Math.max(maxBottom, node.y + node.height);
     });
   });
 
   var width = Math.max(900, cursorX + marginX);
-  var height = Math.max(520, marginY + maxHeight + marginY);
+  var height = Math.max(520, maxBottom + marginY);
   return { width: width, height: height };
 }
 
@@ -460,58 +541,318 @@ function diamondSvgText(width, height) {
     '</svg>';
 }
 
-function getAnchor(node, toward) {
-  var cx = node.x + node.width / 2;
-  var cy = node.y + node.height / 2;
-  var dx = toward.x - cx;
-  var dy = toward.y - cy;
-  var horizontal = Math.abs(dx) >= Math.abs(dy);
-
-  if (node.type === "decision") {
-    if (horizontal && dx >= 0) return { x: node.x + node.width, y: cy };
-    if (horizontal && dx < 0) return { x: node.x, y: cy };
-    if (!horizontal && dy >= 0) return { x: cx, y: node.y + node.height };
-    return { x: cx, y: node.y };
-  }
-
-  if (horizontal && dx >= 0) return { x: node.x + node.width, y: cy };
-  if (horizontal && dx < 0) return { x: node.x, y: cy };
-  if (!horizontal && dy >= 0) return { x: cx, y: node.y + node.height };
-  return { x: cx, y: node.y };
+function nodeCenter(node) {
+  return { x: node.x + node.width / 2, y: node.y + node.height / 2 };
 }
 
-function connectorPoints(from, to) {
-  var toCenter = { x: to.x + to.width / 2, y: to.y + to.height / 2 };
-  var fromCenter = { x: from.x + from.width / 2, y: from.y + from.height / 2 };
+function slotOffset(index, count, maxSpan) {
+  if (count <= 1) return 0;
+  var spacing = Math.min(18, maxSpan / Math.max(1, count - 1));
+  return (index - (count - 1) / 2) * spacing;
+}
 
-  // Backwards connection: route below both nodes
-  if (from.rank != null && to.rank != null && from.rank > to.rank) {
-    var srcPt = { x: fromCenter.x, y: from.y + from.height };
-    var dstPt = { x: toCenter.x, y: to.y + to.height };
-    var bypassY = Math.max(srcPt.y, dstPt.y) + 56;
-    return [srcPt, { x: srcPt.x, y: bypassY }, { x: dstPt.x, y: bypassY }, dstPt];
+function sideAnchor(node, side, offset) {
+  var center = nodeCenter(node);
+  var maxOffset = Math.max(0, node.height * 0.32);
+  var dy = Math.max(-maxOffset, Math.min(maxOffset, offset || 0));
+  var x = side === "RIGHT" ? node.x + node.width : node.x;
+
+  if (node.type === "decision" && maxOffset > 0) {
+    var inset = Math.abs(dy) / (node.height / 2) * (node.width / 2);
+    x = side === "RIGHT"
+      ? center.x + node.width / 2 - inset
+      : center.x - node.width / 2 + inset;
+  }
+  return { x: x, y: center.y + dy };
+}
+
+function verticalAnchor(node, side, offset) {
+  var center = nodeCenter(node);
+  var maxOffset = Math.max(0, node.width * 0.32);
+  var dx = Math.max(-maxOffset, Math.min(maxOffset, offset || 0));
+  var y = side === "BOTTOM" ? node.y + node.height : node.y;
+  if (node.type === "decision" && maxOffset > 0) {
+    var inset = Math.abs(dx) / (node.width / 2) * (node.height / 2);
+    y = side === "BOTTOM"
+      ? center.y + node.height / 2 - inset
+      : center.y - node.height / 2 + inset;
+  }
+  return {
+    x: center.x + dx,
+    y: y
+  };
+}
+
+function buildRoutingContext(flow) {
+  var outgoing = {};
+  var incoming = {};
+  var pairs = {};
+  flow.nodes.forEach(function (node) {
+    outgoing[node.id] = [];
+    incoming[node.id] = [];
+  });
+  flow.edges.forEach(function (edge) {
+    if (outgoing[edge.from]) outgoing[edge.from].push(edge);
+    if (incoming[edge.to]) incoming[edge.to].push(edge);
+    var pairKey = edge.from + "\u0000" + edge.to;
+    if (!pairs[pairKey]) pairs[pairKey] = [];
+    pairs[pairKey].push(edge);
+  });
+
+  Object.keys(outgoing).forEach(function (id) {
+    var originY = nodeCenter(flow.nodeById[id]).y;
+    outgoing[id].sort(function (a, b) {
+      var ay = nodeCenter(flow.nodeById[a.to]).y;
+      var by = nodeCenter(flow.nodeById[b.to]).y;
+      var ad = Math.abs(ay - originY);
+      var bd = Math.abs(by - originY);
+      return ad === bd ? a.order - b.order : ad - bd;
+    });
+    var up = 0;
+    var down = 0;
+    outgoing[id].forEach(function (edge, index) {
+      edge.outIndex = index;
+      edge.outCount = outgoing[id].length;
+      var targetY = nodeCenter(flow.nodeById[edge.to]).y;
+      if (index === 0) {
+        edge.outPortOffset = 0;
+      } else if (targetY < originY) {
+        up += 1;
+        edge.outPortOffset = -up * 18;
+      } else {
+        down += 1;
+        edge.outPortOffset = down * 18;
+      }
+    });
+  });
+  Object.keys(incoming).forEach(function (id) {
+    var targetY = nodeCenter(flow.nodeById[id]).y;
+    incoming[id].sort(function (a, b) {
+      var ay = nodeCenter(flow.nodeById[a.from]).y;
+      var by = nodeCenter(flow.nodeById[b.from]).y;
+      var ad = Math.abs(ay - targetY);
+      var bd = Math.abs(by - targetY);
+      return ad === bd ? a.order - b.order : ad - bd;
+    });
+    var up = 0;
+    var down = 0;
+    incoming[id].forEach(function (edge, index) {
+      edge.inIndex = index;
+      edge.inCount = incoming[id].length;
+      var sourceY = nodeCenter(flow.nodeById[edge.from]).y;
+      if (index === 0) {
+        edge.inPortOffset = 0;
+      } else if (sourceY < targetY) {
+        up += 1;
+        edge.inPortOffset = -up * 18;
+      } else {
+        down += 1;
+        edge.inPortOffset = down * 18;
+      }
+    });
+  });
+  Object.keys(pairs).forEach(function (key) {
+    pairs[key].forEach(function (edge, index) {
+      edge.pairIndex = index;
+      edge.pairCount = pairs[key].length;
+    });
+  });
+
+  return {
+    nodes: flow.nodes,
+    usedSegments: [],
+    labelBoxes: [],
+    bottomLane: Math.max.apply(null, flow.nodes.map(function (node) {
+      return node.y + node.height;
+    })) + 48
+  };
+}
+
+function simplifyPoints(points) {
+  var compact = [];
+  points.forEach(function (point) {
+    var previous = compact[compact.length - 1];
+    if (!previous || previous.x !== point.x || previous.y !== point.y) compact.push(point);
+  });
+  for (var i = compact.length - 2; i > 0; i -= 1) {
+    var a = compact[i - 1];
+    var b = compact[i];
+    var c = compact[i + 1];
+    if ((a.x === b.x && b.x === c.x) || (a.y === b.y && b.y === c.y)) compact.splice(i, 1);
+  }
+  return compact;
+}
+
+function segmentHitsNode(a, b, node, padding) {
+  var left = node.x - padding;
+  var right = node.x + node.width + padding;
+  var top = node.y - padding;
+  var bottom = node.y + node.height + padding;
+  if (a.y === b.y) {
+    return a.y > top && a.y < bottom &&
+      Math.max(Math.min(a.x, b.x), left) < Math.min(Math.max(a.x, b.x), right);
+  }
+  if (a.x === b.x) {
+    return a.x > left && a.x < right &&
+      Math.max(Math.min(a.y, b.y), top) < Math.min(Math.max(a.y, b.y), bottom);
+  }
+  return true;
+}
+
+function segmentsOverlap(a, b, c, d) {
+  if (a.y === b.y && c.y === d.y && a.y === c.y) {
+    return Math.max(Math.min(a.x, b.x), Math.min(c.x, d.x)) <
+      Math.min(Math.max(a.x, b.x), Math.max(c.x, d.x));
+  }
+  if (a.x === b.x && c.x === d.x && a.x === c.x) {
+    return Math.max(Math.min(a.y, b.y), Math.min(c.y, d.y)) <
+      Math.min(Math.max(a.y, b.y), Math.max(c.y, d.y));
+  }
+  return false;
+}
+
+function segmentsCross(a, b, c, d) {
+  if (a.y === b.y && c.x === d.x) {
+    return c.x > Math.min(a.x, b.x) && c.x < Math.max(a.x, b.x) &&
+      a.y > Math.min(c.y, d.y) && a.y < Math.max(c.y, d.y);
+  }
+  if (a.x === b.x && c.y === d.y) {
+    return a.x > Math.min(c.x, d.x) && a.x < Math.max(c.x, d.x) &&
+      c.y > Math.min(a.y, b.y) && c.y < Math.max(a.y, b.y);
+  }
+  return false;
+}
+
+function pathScore(points, from, to, context) {
+  var score = Math.max(0, points.length - 2) * 240;
+  for (var i = 1; i < points.length; i += 1) {
+    var a = points[i - 1];
+    var b = points[i];
+    score += Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
+    context.nodes.forEach(function (node) {
+      if (node.id === from.id || node.id === to.id) return;
+      if (segmentHitsNode(a, b, node, 10)) score += 100000;
+    });
+    context.usedSegments.forEach(function (segment) {
+      if (segmentsOverlap(a, b, segment[0], segment[1])) score += 900;
+      else if (segmentsCross(a, b, segment[0], segment[1])) score += 320;
+    });
+  }
+  return score;
+}
+
+function commitPath(points, context) {
+  for (var i = 1; i < points.length; i += 1) {
+    context.usedSegments.push([points[i - 1], points[i]]);
+  }
+  return points;
+}
+
+function connectorPoints(edge, nodesById, context) {
+  var from = nodesById[edge.from];
+  var to = nodesById[edge.to];
+  var pairOffset = slotOffset(edge.pairIndex || 0, edge.pairCount || 1, 16);
+  var outOffset = (edge.outPortOffset || 0) + pairOffset;
+  var inOffset = (edge.inPortOffset || 0) + pairOffset;
+  var candidates = [];
+
+  if (edge.feedback || from.rank >= to.rank) {
+    var bottomStart = verticalAnchor(from, "BOTTOM", outOffset);
+    var bottomEnd = verticalAnchor(to, "BOTTOM", inOffset);
+    var feedbackLane = context.bottomLane + edge.order * 14;
+    candidates.push(simplifyPoints([
+      bottomStart,
+      { x: bottomStart.x, y: feedbackLane },
+      { x: bottomEnd.x, y: feedbackLane },
+      bottomEnd
+    ]));
+  } else {
+    var start = sideAnchor(from, "RIGHT", outOffset);
+    var end = sideAnchor(to, "LEFT", inOffset);
+
+    if (Math.abs(start.y - end.y) <= 1) {
+      candidates.push([start, end]);
+    }
+
+    var gap = end.x - start.x;
+    if (gap > 0) {
+      var laneOffset = slotOffset(edge.outIndex || 0, edge.outCount || 1, Math.max(0, gap - 36)) +
+        pairOffset;
+      var laneX = Math.max(start.x + 18, Math.min(end.x - 18, (start.x + end.x) / 2 + laneOffset));
+      candidates.push(simplifyPoints([
+        start,
+        { x: laneX, y: start.y },
+        { x: laneX, y: end.y },
+        end
+      ]));
+    }
+
+    var bypassY = context.bottomLane + edge.order * 14;
+    candidates.push(simplifyPoints([
+      start,
+      { x: start.x + 20, y: start.y },
+      { x: start.x + 20, y: bypassY },
+      { x: end.x - 20, y: bypassY },
+      { x: end.x - 20, y: end.y },
+      end
+    ]));
   }
 
-  var start = getAnchor(from, toCenter);
-  var end = getAnchor(to, fromCenter);
+  candidates.sort(function (a, b) {
+    return pathScore(a, from, to, context) - pathScore(b, from, to, context);
+  });
+  return commitPath(candidates[0], context);
+}
 
-  // Same row (≤16 px Y diff): straight horizontal line — no unnecessary bend
-  if (Math.abs(start.y - end.y) <= 16) return [start, end];
-  // Same column (≤16 px X diff): straight vertical line
-  if (Math.abs(start.x - end.x) <= 16) return [start, end];
+function boxesOverlap(a, b) {
+  return a.x < b.x + b.width && a.x + a.width > b.x &&
+    a.y < b.y + b.height && a.y + a.height > b.y;
+}
 
-  // LR forward connection: exit with a short stub (not midpoint).
-  // All branches from the same source node exit at the same X, so using a
-  // fixed short stub keeps the overlapping segment minimal and the elbow
-  // predictably close to the source — avoiding long crossing segments.
-  if (start.x < end.x) {
-    var stubX = start.x + Math.min(36, Math.round((end.x - start.x) * 0.25));
-    return [start, { x: stubX, y: start.y }, { x: stubX, y: end.y }, end];
+function getEdgeLabelPlacement(label, points, context) {
+  var width = Math.max(32, normalizeLabel(label).length * 8.2 + 16);
+  var height = 26;
+  var segments = [];
+  for (var i = 1; i < points.length; i += 1) {
+    var a = points[i - 1];
+    var b = points[i];
+    segments.push({
+      a: a,
+      b: b,
+      horizontal: a.y === b.y,
+      length: Math.abs(a.x - b.x) + Math.abs(a.y - b.y)
+    });
   }
+  segments.sort(function (a, b) {
+    if (a.horizontal !== b.horizontal) return a.horizontal ? -1 : 1;
+    return b.length - a.length;
+  });
 
-  // TB layout or rightward-to-left: use midpoint elbow
-  var midX = (start.x + end.x) / 2;
-  return [start, { x: midX, y: start.y }, { x: midX, y: end.y }, end];
+  var fractions = [0.5, 0.3, 0.7];
+  var best = null;
+  segments.forEach(function (segment) {
+    fractions.forEach(function (fraction) {
+      var x = segment.a.x + (segment.b.x - segment.a.x) * fraction;
+      var y = segment.a.y + (segment.b.y - segment.a.y) * fraction;
+      var box = { x: x - width / 2, y: y - height / 2, width: width, height: height };
+      var score = segment.horizontal ? 0 : 80;
+      if (segment.length < width + 12) score += 400;
+      context.nodes.forEach(function (node) {
+        if (boxesOverlap(box, {
+          x: node.x - 6,
+          y: node.y - 6,
+          width: node.width + 12,
+          height: node.height + 12
+        })) score += 10000;
+      });
+      context.labelBoxes.forEach(function (other) {
+        if (boxesOverlap(box, other)) score += 5000;
+      });
+      if (!best || score < best.score) best = { x: x, y: y, box: box, score: score };
+    });
+  });
+  context.labelBoxes.push(best.box);
+  return best;
 }
 
 function lineSvg(points, dashed) {
@@ -574,35 +915,30 @@ async function createEdgeLabel(label, x, y, root, options) {
   return pill;
 }
 
-async function createVectorEdge(edge, nodesById, root, options) {
+async function createVectorEdge(edge, nodesById, root, options, routingContext) {
   var from = nodesById[edge.from];
   var to = nodesById[edge.to];
   if (!from || !to) return;
-  var points = connectorPoints(from, to);
+  var points = connectorPoints(edge, nodesById, routingContext);
   var data = lineSvg(points, edge.dashed);
   var node = figma.createNodeFromSvg(data.svg);
   node.name = "arrow." + edge.from + "_to_" + edge.to;
   root.appendChild(node);
   node.x = roundValue(data.x, options);
   node.y = roundValue(data.y, options);
-  // Place label near the midpoint of the longest (last horizontal) segment.
-  // For stub routing [start, elbowA, elbowB, end], the longest segment is
-  // elbowB→end; place label at its midpoint.
-  var labelPt;
-  if (points.length === 4) {
-    labelPt = { x: (points[2].x + points[3].x) / 2, y: (points[2].y + points[3].y) / 2 };
-  } else {
-    labelPt = points[Math.floor(points.length / 2)];
+  if (edge.label) {
+    var labelPlacement = getEdgeLabelPlacement(edge.label, points, routingContext);
+    await createEdgeLabel(edge.label, labelPlacement.x, labelPlacement.y, root, options);
   }
-  await createEdgeLabel(edge.label, labelPt.x, labelPt.y - 12, root, options);
 }
 
 // Tries native connectors first (works in FigJam); falls back to vector SVG if unavailable.
-async function createFigJamConnector(edge, nodesById, nodeFrames, root, options) {
+async function createFigJamConnector(edge, nodesById, nodeFrames, root, options, routingContext) {
   if (!figma.createConnector) {
-    await createVectorEdge(edge, nodesById, root, options);
+    await createVectorEdge(edge, nodesById, root, options, routingContext);
     return;
   }
+  var connector = null;
   try {
     var fromNode = nodesById[edge.from];
     var toNode = nodesById[edge.to];
@@ -611,7 +947,7 @@ async function createFigJamConnector(edge, nodesById, nodeFrames, root, options)
     var startMagnet = isBackward ? "BOTTOM" : "AUTO";
     var endMagnet = isBackward ? "BOTTOM" : "AUTO";
 
-    var connector = figma.createConnector();
+    connector = figma.createConnector();
     connector.name = "connector." + edge.from + "_to_" + edge.to;
     connector.connectorLineType = "ELBOWED";
     if ("cornerRadius" in connector) connector.cornerRadius = 0;
@@ -622,10 +958,13 @@ async function createFigJamConnector(edge, nodesById, nodeFrames, root, options)
     connector.strokeWeight = 1.5;
     if (edge.dashed) connector.dashPattern = [6, 5];
     if (edge.label && connector.text) {
+      connector.text.fontName = await loadFont("Semi Bold");
       connector.text.characters = edge.label;
+      connector.text.fontSize = 14;
     }
   } catch (error) {
-    await createVectorEdge(edge, nodesById, root, options);
+    if (connector) connector.remove();
+    await createVectorEdge(edge, nodesById, root, options, routingContext);
   }
 }
 
@@ -673,6 +1012,12 @@ async function createFlowchart(message) {
 
   var nodesById = {};
   flow.nodes.forEach(function (node) { nodesById[node.id] = node; });
+  flow.nodeById = nodesById;
+  var routingContext = buildRoutingContext(flow);
+  root.resize(
+    root.width,
+    Math.max(root.height, routingContext.bottomLane + flow.edges.length * 14 + 48)
+  );
 
   // Create node frames
   var nodeFrames = {};
@@ -697,13 +1042,13 @@ async function createFlowchart(message) {
     }
   }
 
-  // Create edges — prefer native connectors, fall back to vector SVG
+  // Vector routing is the default because it preserves collision avoidance,
+  // orthogonal lanes, and caption backgrounds in both Figma and FigJam.
   for (var e = 0; e < flow.edges.length; e += 1) {
-    if (options.lineMode === "vector") {
-      await createVectorEdge(flow.edges[e], nodesById, root, options);
+    if (options.lineMode === "connector") {
+      await createFigJamConnector(flow.edges[e], nodesById, nodeFrames, root, options, routingContext);
     } else {
-      // "auto" and "connector" both attempt native connectors first
-      await createFigJamConnector(flow.edges[e], nodesById, nodeFrames, root, options);
+      await createVectorEdge(flow.edges[e], nodesById, root, options, routingContext);
     }
   }
 

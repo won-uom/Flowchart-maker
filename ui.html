@@ -394,9 +394,9 @@ D4 -->|오류| E1
         <div>
           <label for="line-mode">화살표</label>
           <select id="line-mode">
-            <option value="auto" selected>자동 (커넥터 우선)</option>
+            <option value="auto" selected>자동 (정돈된 벡터)</option>
             <option value="vector">벡터 SVG</option>
-            <option value="connector">FigJam 커넥터</option>
+            <option value="connector">FigJam 커넥터 (자동 배치)</option>
           </select>
         </div>
       </div>
@@ -527,19 +527,50 @@ D4 -->|오류| E1
     }
 
     function layoutPreview(nodes, edges) {
-      var byId = {};
-      nodes.forEach(function(n) { n.rank = 0; byId[n.id] = n; });
-      var inc = {};
-      nodes.forEach(function(n) { inc[n.id] = 0; });
-      edges.forEach(function(e) { if (!e.dashed && inc[e.to] != null) inc[e.to]++; });
+      var byId = {}, inc = {}, outgoing = {}, processed = {};
+      nodes.forEach(function(n) {
+        n.rank = 0;
+        byId[n.id] = n;
+        inc[n.id] = 0;
+        outgoing[n.id] = [];
+      });
+      edges.forEach(function(e, index) {
+        e.order = index;
+        e.feedback = false;
+        if (e.dashed || !byId[e.from] || !byId[e.to]) return;
+        inc[e.to]++;
+        outgoing[e.from].push(e);
+      });
 
-      for (var pass = 0; pass < nodes.length + 4; pass++) {
-        edges.forEach(function(e) {
-          var f = byId[e.from], t = byId[e.to];
-          if (!f || !t || e.dashed) return;
-          if (t.rank <= f.rank) t.rank = f.rank + 1;
+      var remaining = nodes.length;
+      while (remaining > 0) {
+        var ready = nodes.filter(function(n) {
+          return !processed[n.id] && inc[n.id] === 0;
+        }).sort(function(a, b) { return a.order - b.order; });
+        if (!ready.length) {
+          ready = nodes.filter(function(n) {
+            return !processed[n.id];
+          }).sort(function(a, b) { return a.order - b.order; }).slice(0, 1);
+        }
+        ready.forEach(function(n) {
+          if (processed[n.id]) return;
+          processed[n.id] = true;
+          remaining--;
+          outgoing[n.id].forEach(function(e) {
+            var t = byId[e.to];
+            if (processed[t.id]) {
+              e.feedback = true;
+              return;
+            }
+            t.rank = Math.max(t.rank, n.rank + 1);
+            inc[t.id] = Math.max(0, inc[t.id] - 1);
+          });
         });
       }
+      edges.forEach(function(e) {
+        var f = byId[e.from], t = byId[e.to];
+        if (f && t && (e.dashed || t.rank <= f.rank)) e.feedback = true;
+      });
 
       nodes.forEach(function(n) {
         var lines = n.label.split('\n');
@@ -562,6 +593,7 @@ D4 -->|오류| E1
 
       var rks = Object.keys(ranks).map(Number).sort(function(a, b) { return a - b; });
       var gX = 44, gY = 24, mX = 24, mY = 24;
+      var baseCenterY = mY + Math.max.apply(null, nodes.map(function(n) { return n.h; })) / 2;
       var cx = mX;
       var rankX = {};
       rks.forEach(function(r) {
@@ -570,28 +602,301 @@ D4 -->|오류| E1
         cx += mw + gX;
       });
 
-      var maxH = 0;
-      rks.forEach(function(r) {
-        var col = ranks[r];
-        var tot = col.reduce(function(s, n) { return s + n.h; }, 0) + Math.max(0, col.length - 1) * gY;
-        if (tot > maxH) maxH = tot;
+      var incomingByNode = {};
+      nodes.forEach(function(n) { incomingByNode[n.id] = []; });
+      edges.forEach(function(e) {
+        var f = byId[e.from], t = byId[e.to];
+        if (!f || !t || e.feedback || f.rank >= t.rank) return;
+        incomingByNode[t.id].push(f);
       });
 
-      rks.forEach(function(r) {
+      var maxBottom = mY;
+      rks.forEach(function(r, rankIndex) {
         var col = ranks[r];
-        var tot = col.reduce(function(s, n) { return s + n.h; }, 0) + Math.max(0, col.length - 1) * gY;
-        var y = mY + (maxH - tot) / 2;
+        if (rankIndex === 0) {
+          var firstY = baseCenterY - col[0].h / 2;
+          col.forEach(function(n) {
+            n.x = rankX[r]; n.y = firstY;
+            n.desiredY = firstY + n.h / 2;
+            firstY += n.h + gY;
+            maxBottom = Math.max(maxBottom, n.y + n.h);
+          });
+          return;
+        }
         col.forEach(function(n) {
-          n.x = rankX[r]; n.y = y;
-          y += n.h + gY;
+          var preds = incomingByNode[n.id];
+          if (preds.length) {
+            var centers = preds.map(function(p) {
+              return p.y + p.h / 2;
+            }).sort(function(a, b) { return a - b; });
+            n.desiredY = centers[Math.floor(centers.length / 2)];
+          } else {
+            n.desiredY = baseCenterY + n.order * 2;
+          }
+        });
+        col.sort(function(a, b) {
+          return a.desiredY === b.desiredY ? a.order - b.order : a.desiredY - b.desiredY;
+        });
+        var previousBottom = mY - gY;
+        col.forEach(function(n) {
+          n.x = rankX[r];
+          n.y = Math.max(n.desiredY - n.h / 2, previousBottom + gY);
+          previousBottom = n.y + n.h;
+        });
+        for (var i = col.length - 2; i >= 0; i--) {
+          col[i].y = Math.min(col[i].y, col[i + 1].y - gY - col[i].h);
+        }
+        if (col.length && col[0].y < mY) {
+          var shift = mY - col[0].y;
+          col.forEach(function(n) { n.y += shift; });
+        }
+        col.forEach(function(n) {
+          maxBottom = Math.max(maxBottom, n.y + n.h);
         });
       });
 
-      return { tw: cx + mX, th: maxH + mY * 2 };
+      return { tw: cx + mX, th: maxBottom + mY };
     }
 
     function esc(s) {
       return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+
+    function previewCenter(n) {
+      return { x: n.x + n.w / 2, y: n.y + n.h / 2 };
+    }
+
+    function previewSlot(index, count, span) {
+      if (count <= 1) return 0;
+      var spacing = Math.min(7, span / Math.max(1, count - 1));
+      return (index - (count - 1) / 2) * spacing;
+    }
+
+    function previewSideAnchor(n, side, offset) {
+      var c = previewCenter(n);
+      var maxOffset = n.h * 0.3;
+      var dy = Math.max(-maxOffset, Math.min(maxOffset, offset || 0));
+      var x = side === 'right' ? n.x + n.w : n.x;
+      if (n.type === 'decision' && maxOffset > 0) {
+        var inset = Math.abs(dy) / (n.h / 2) * (n.w / 2);
+        x = side === 'right' ? c.x + n.w / 2 - inset : c.x - n.w / 2 + inset;
+      }
+      return { x: x, y: c.y + dy };
+    }
+
+    function previewBottomAnchor(n, offset) {
+      var c = previewCenter(n);
+      var dx = Math.max(-n.w * 0.3, Math.min(n.w * 0.3, offset || 0));
+      var y = n.y + n.h;
+      if (n.type === 'decision') {
+        y = c.y + n.h / 2 - Math.abs(dx) / (n.w / 2) * (n.h / 2);
+      }
+      return { x: c.x + dx, y: y };
+    }
+
+    function previewSimplify(points) {
+      var result = [];
+      points.forEach(function(p) {
+        var prev = result[result.length - 1];
+        if (!prev || prev.x !== p.x || prev.y !== p.y) result.push(p);
+      });
+      for (var i = result.length - 2; i > 0; i--) {
+        var a = result[i - 1], b = result[i], c = result[i + 1];
+        if ((a.x === b.x && b.x === c.x) || (a.y === b.y && b.y === c.y)) result.splice(i, 1);
+      }
+      return result;
+    }
+
+    function previewSegmentHits(a, b, n, pad) {
+      var left = n.x - pad, right = n.x + n.w + pad;
+      var top = n.y - pad, bottom = n.y + n.h + pad;
+      if (a.y === b.y) {
+        return a.y > top && a.y < bottom &&
+          Math.max(Math.min(a.x, b.x), left) < Math.min(Math.max(a.x, b.x), right);
+      }
+      if (a.x === b.x) {
+        return a.x > left && a.x < right &&
+          Math.max(Math.min(a.y, b.y), top) < Math.min(Math.max(a.y, b.y), bottom);
+      }
+      return true;
+    }
+
+    function previewSegmentsOverlap(a, b, c, d) {
+      if (a.y === b.y && c.y === d.y && a.y === c.y) {
+        return Math.max(Math.min(a.x, b.x), Math.min(c.x, d.x)) <
+          Math.min(Math.max(a.x, b.x), Math.max(c.x, d.x));
+      }
+      if (a.x === b.x && c.x === d.x && a.x === c.x) {
+        return Math.max(Math.min(a.y, b.y), Math.min(c.y, d.y)) <
+          Math.min(Math.max(a.y, b.y), Math.max(c.y, d.y));
+      }
+      return false;
+    }
+
+    function previewSegmentsCross(a, b, c, d) {
+      if (a.y === b.y && c.x === d.x) {
+        return c.x > Math.min(a.x,b.x) && c.x < Math.max(a.x,b.x) &&
+          a.y > Math.min(c.y,d.y) && a.y < Math.max(c.y,d.y);
+      }
+      if (a.x === b.x && c.y === d.y) {
+        return a.x > Math.min(c.x,d.x) && a.x < Math.max(c.x,d.x) &&
+          c.y > Math.min(a.y,b.y) && c.y < Math.max(a.y,b.y);
+      }
+      return false;
+    }
+
+    function preparePreviewRouting(nodes, edges, byId) {
+      var outgoing = {}, incoming = {}, pairs = {};
+      nodes.forEach(function(n) { outgoing[n.id] = []; incoming[n.id] = []; });
+      edges.forEach(function(e, index) {
+        e.order = index;
+        outgoing[e.from].push(e);
+        incoming[e.to].push(e);
+        var key = e.from + '\u0000' + e.to;
+        if (!pairs[key]) pairs[key] = [];
+        pairs[key].push(e);
+      });
+      Object.keys(outgoing).forEach(function(id) {
+        var originY = previewCenter(byId[id]).y;
+        outgoing[id].sort(function(a, b) {
+          var ay = previewCenter(byId[a.to]).y, by = previewCenter(byId[b.to]).y;
+          var ad = Math.abs(ay-originY), bd = Math.abs(by-originY);
+          return ad === bd ? a.order - b.order : ad - bd;
+        });
+        var up = 0, down = 0;
+        outgoing[id].forEach(function(e, i) {
+          e.outIndex = i;
+          e.outCount = outgoing[id].length;
+          var otherY = previewCenter(byId[e.to]).y;
+          if (i === 0) e.outPortOffset = 0;
+          else if (otherY < originY) { up++; e.outPortOffset = -up*7; }
+          else { down++; e.outPortOffset = down*7; }
+        });
+      });
+      Object.keys(incoming).forEach(function(id) {
+        var targetY = previewCenter(byId[id]).y;
+        incoming[id].sort(function(a, b) {
+          var ay = previewCenter(byId[a.from]).y, by = previewCenter(byId[b.from]).y;
+          var ad = Math.abs(ay-targetY), bd = Math.abs(by-targetY);
+          return ad === bd ? a.order - b.order : ad - bd;
+        });
+        var up = 0, down = 0;
+        incoming[id].forEach(function(e, i) {
+          e.inIndex = i;
+          e.inCount = incoming[id].length;
+          var otherY = previewCenter(byId[e.from]).y;
+          if (i === 0) e.inPortOffset = 0;
+          else if (otherY < targetY) { up++; e.inPortOffset = -up*7; }
+          else { down++; e.inPortOffset = down*7; }
+        });
+      });
+      Object.keys(pairs).forEach(function(key) {
+        pairs[key].forEach(function(e, i) { e.pairIndex = i; e.pairCount = pairs[key].length; });
+      });
+      return {
+        nodes: nodes,
+        used: [],
+        labels: [],
+        bottom: Math.max.apply(null, nodes.map(function(n) { return n.y + n.h; })) + 12
+      };
+    }
+
+    function previewPathScore(points, from, to, context) {
+      var score = Math.max(0, points.length - 2) * 90;
+      for (var i = 1; i < points.length; i++) {
+        var a = points[i - 1], b = points[i];
+        score += Math.abs(a.x - b.x) + Math.abs(a.y - b.y);
+        context.nodes.forEach(function(n) {
+          if (n.id !== from.id && n.id !== to.id && previewSegmentHits(a, b, n, 4)) score += 100000;
+        });
+        context.used.forEach(function(s) {
+          if (previewSegmentsOverlap(a, b, s[0], s[1])) score += 500;
+          else if (previewSegmentsCross(a, b, s[0], s[1])) score += 180;
+        });
+      }
+      return score;
+    }
+
+    function routePreviewEdge(e, byId, context) {
+      var from = byId[e.from], to = byId[e.to];
+      var pairOffset = previewSlot(e.pairIndex || 0, e.pairCount || 1, 6);
+      var outOffset = (e.outPortOffset || 0) + pairOffset;
+      var inOffset = (e.inPortOffset || 0) + pairOffset;
+      var candidates = [];
+
+      if (e.feedback || from.rank >= to.rank) {
+        var bs = previewBottomAnchor(from, outOffset);
+        var be = previewBottomAnchor(to, inOffset);
+        var feedbackY = context.bottom + e.order * 4;
+        candidates.push(previewSimplify([bs, {x:bs.x,y:feedbackY}, {x:be.x,y:feedbackY}, be]));
+      } else {
+        var start = previewSideAnchor(from, 'right', outOffset);
+        var end = previewSideAnchor(to, 'left', inOffset);
+        if (Math.abs(start.y - end.y) <= 0.5) candidates.push([start, end]);
+        var gap = end.x - start.x;
+        if (gap > 0) {
+          var laneOffset = previewSlot(e.outIndex || 0, e.outCount || 1, Math.max(0, gap - 14)) + pairOffset;
+          var laneX = Math.max(start.x + 7, Math.min(end.x - 7, (start.x + end.x) / 2 + laneOffset));
+          candidates.push(previewSimplify([
+            start, {x:laneX,y:start.y}, {x:laneX,y:end.y}, end
+          ]));
+        }
+        var bypassY = context.bottom + e.order * 4;
+        candidates.push(previewSimplify([
+          start,
+          {x:start.x+8,y:start.y},
+          {x:start.x+8,y:bypassY},
+          {x:end.x-8,y:bypassY},
+          {x:end.x-8,y:end.y},
+          end
+        ]));
+      }
+      candidates.sort(function(a, b) {
+        return previewPathScore(a, from, to, context) - previewPathScore(b, from, to, context);
+      });
+      var points = candidates[0];
+      for (var i = 1; i < points.length; i++) context.used.push([points[i - 1], points[i]]);
+      return points;
+    }
+
+    function previewBoxesOverlap(a, b) {
+      return a.x < b.x + b.w && a.x + a.w > b.x &&
+        a.y < b.y + b.h && a.y + a.h > b.y;
+    }
+
+    function placePreviewLabel(label, points, context) {
+      var width = Math.max(14, label.length * 3.8 + 7), height = 11;
+      var segments = [];
+      for (var i = 1; i < points.length; i++) {
+        var a = points[i - 1], b = points[i];
+        segments.push({
+          a:a, b:b, horizontal:a.y === b.y,
+          length:Math.abs(a.x-b.x)+Math.abs(a.y-b.y)
+        });
+      }
+      segments.sort(function(a, b) {
+        if (a.horizontal !== b.horizontal) return a.horizontal ? -1 : 1;
+        return b.length - a.length;
+      });
+      var best = null;
+      segments.forEach(function(s) {
+        [0.5, 0.3, 0.7].forEach(function(fraction) {
+          var x = s.a.x + (s.b.x-s.a.x)*fraction;
+          var y = s.a.y + (s.b.y-s.a.y)*fraction;
+          var box = {x:x-width/2,y:y-height/2,w:width,h:height};
+          var score = s.horizontal ? 0 : 60;
+          if (s.length < width + 5) score += 300;
+          context.nodes.forEach(function(n) {
+            if (previewBoxesOverlap(box, {x:n.x-2,y:n.y-2,w:n.w+4,h:n.h+4})) score += 10000;
+          });
+          context.labels.forEach(function(other) {
+            if (previewBoxesOverlap(box, other)) score += 5000;
+          });
+          if (!best || score < best.score) best = {x:x,y:y,box:box,score:score};
+        });
+      });
+      context.labels.push(best.box);
+      return best;
     }
 
     function renderPreview(code) {
@@ -611,6 +916,16 @@ D4 -->|오류| E1
       var dims = layoutPreview(parsed.nodes, parsed.edges);
       var byId = {};
       parsed.nodes.forEach(function(n) { byId[n.id] = n; });
+      var routingContext = preparePreviewRouting(parsed.nodes, parsed.edges, byId);
+      var routedEdges = parsed.edges.map(function(e) {
+        var points = routePreviewEdge(e, byId, routingContext);
+        return {
+          edge: e,
+          points: points,
+          label: e.label ? placePreviewLabel(e.label, points, routingContext) : null
+        };
+      });
+      dims.th = Math.max(dims.th, routingContext.bottom + parsed.edges.length * 4 + 18);
 
       var bw = box.clientWidth || 488;
       var bh = 120;
@@ -620,50 +935,18 @@ D4 -->|오류| E1
 
       var parts = [];
 
-      // Edges — orthogonal routing mirroring connectorPoints logic in code.js
-      parsed.edges.forEach(function(e) {
-        var f = byId[e.from], t = byId[e.to];
-        if (!f || !t) return;
-        var fcx = f.x + f.w / 2, fcy = f.y + f.h / 2;
-        var tcx = t.x + t.w / 2, tcy = t.y + t.h / 2;
-        var sx, sy, ex, ey;
-        if (Math.abs(fcx - tcx) >= Math.abs(fcy - tcy)) {
-          sx = fcx < tcx ? f.x + f.w : f.x;  sy = fcy;
-          ex = fcx < tcx ? t.x : t.x + t.w;  ey = tcy;
-        } else {
-          sx = fcx; sy = fcy < tcy ? f.y + f.h : f.y;
-          ex = tcx; ey = fcy < tcy ? t.y : t.y + t.h;
-        }
-
-        var pathD, lx, ly;
-        if (f.rank > t.rank) {
-          // Backward: route below both nodes
-          var byY = Math.max(f.y + f.h, t.y + t.h) + 10;
-          pathD = 'M'+sx+','+sy+' L'+sx+','+byY+' L'+ex+','+byY+' L'+ex+','+ey;
-          lx = (sx + ex) / 2; ly = byY;
-        } else if (Math.abs(sy - ey) <= 8) {
-          // Same row: straight line
-          pathD = 'M'+sx+','+sy+' L'+ex+','+ey;
-          lx = (sx + ex) / 2; ly = sy;
-        } else if (sx < ex) {
-          // Forward LR: short stub then turn
-          var stX = sx + Math.min(12, Math.round((ex - sx) * 0.25));
-          pathD = 'M'+sx+','+sy+' L'+stX+','+sy+' L'+stX+','+ey+' L'+ex+','+ey;
-          lx = (stX + ex) / 2; ly = ey;
-        } else {
-          // TB or right-to-left: midpoint elbow
-          var mX = (sx + ex) / 2;
-          pathD = 'M'+sx+','+sy+' L'+mX+','+sy+' L'+mX+','+ey+' L'+ex+','+ey;
-          lx = (mX + ex) / 2; ly = ey;
-        }
-
+      routedEdges.forEach(function(routed) {
+        var e = routed.edge;
+        var pathD = routed.points.map(function(point, index) {
+          return (index === 0 ? 'M' : 'L') + point.x + ',' + point.y;
+        }).join(' ');
         var dash = e.dashed ? ' stroke-dasharray="5,3"' : '';
         parts.push('<path d="'+pathD+'" fill="none" stroke="#5A6C90" stroke-width="1.2"'+dash+' marker-end="url(#arr)"/>');
 
-        if (e.label) {
-          var lw = e.label.length * 3.8 + 6;
-          parts.push('<rect x="'+(lx - lw/2)+'" y="'+(ly-7)+'" width="'+lw+'" height="10" rx="2" fill="#8C9BAB" opacity="0.9"/>');
-          parts.push('<text x="'+lx+'" y="'+ly+'" text-anchor="middle" dominant-baseline="central" fill="white" font-size="5.5" font-family="Inter,sans-serif">'+esc(e.label)+'</text>');
+        if (routed.label) {
+          var lw = Math.max(14, e.label.length * 3.8 + 7);
+          parts.push('<rect x="'+(routed.label.x-lw/2)+'" y="'+(routed.label.y-5.5)+'" width="'+lw+'" height="11" rx="2" fill="#8C9BAB" opacity="0.96"/>');
+          parts.push('<text x="'+routed.label.x+'" y="'+routed.label.y+'" text-anchor="middle" dominant-baseline="central" fill="white" font-size="5.5" font-weight="600" font-family="Inter,sans-serif">'+esc(e.label)+'</text>');
         }
       });
 
