@@ -574,12 +574,12 @@ D4 -->|오류| E1
 
       nodes.forEach(function(n) {
         if (n.type === 'decision') {
-          // Fixed size in preview (matches 130×88 in code.js)
-          n.w = 58;
-          n.h = 40;
+          // Slightly larger than the shared 180×72 process/terminator size.
+          n.w = 90;
+          n.h = 54;
         } else if (n.type === 'terminator') {
-          n.w = 72;
-          n.h = 26;
+          n.w = 80;
+          n.h = 32;
         } else {
           // Fixed process size mirrors the 180×72 Figma/FigJam node.
           n.w = 80;
@@ -984,17 +984,14 @@ D4 -->|오류| E1
             (n.x + n.w/2) + ',' + (n.y + n.h),
             n.x + ',' + (n.y + n.h/2)
           ].join(' ');
-          // Matches diamondSvgText: fill #FFFCE0, stroke #4361EE
-          parts.push('<polygon points="'+pts+'" fill="#FFFCE0" stroke="#4361EE" stroke-width="1"/>');
+          parts.push('<polygon points="'+pts+'" fill="#FFEFD6" stroke="#FFA852" stroke-width="1.2"/>');
         } else if (n.type === 'terminator') {
-          var r = Math.min(n.h / 2, 12);
-          // Matches blueSoft + blueLine
-          parts.push('<rect x="'+n.x+'" y="'+n.y+'" width="'+n.w+'" height="'+n.h+'" rx="'+r+'" fill="#EDF5FF" stroke="#3D69BD" stroke-width="1"/>');
+          var r = n.h / 2;
+          parts.push('<rect x="'+n.x+'" y="'+n.y+'" width="'+n.w+'" height="'+n.h+'" rx="'+r+'" fill="#F5F5F7" stroke="#BFC2C9" stroke-width="1.2"/>');
         } else {
-          // Matches blueSoft + blue
-          parts.push('<rect x="'+n.x+'" y="'+n.y+'" width="'+n.w+'" height="'+n.h+'" rx="3" fill="#EDF5FF" stroke="#457AF2" stroke-width="1"/>');
+          parts.push('<rect x="'+n.x+'" y="'+n.y+'" width="'+n.w+'" height="'+n.h+'" rx="4" fill="#E8EDFF" stroke="#5982FF" stroke-width="1.2"/>');
         }
-        parts.push('<text x="'+lx+'" y="'+ly+'" text-anchor="middle" dominant-baseline="central" fill="#222" font-size="7" font-family="Inter,sans-serif">'+esc(lbl)+'</text>');
+        parts.push('<text x="'+lx+'" y="'+ly+'" text-anchor="middle" dominant-baseline="central" fill="#1C1C24" font-size="7.2" font-weight="500" font-family="Inter,sans-serif">'+esc(lbl)+'</text>');
 
         // Screen code badge — matches opaque COLORS.blue (#457AF2)
         if (n.screenCode) {

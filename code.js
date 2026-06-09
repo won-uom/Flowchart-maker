@@ -4,16 +4,25 @@ figma.ui.postMessage({ type: "editor-type", editorType: figma.editorType });
 var loadedFonts = {};
 
 var COLORS = {
-  blue: { r: 0.27, g: 0.48, b: 0.95 },
-  blueSoft: { r: 0.93, g: 0.96, b: 1 },
-  blueLine: { r: 0.24, g: 0.41, b: 0.74 },
+  blue: { r: 0.35, g: 0.51, b: 1 },
+  blueSoft: { r: 0.91, g: 0.93, b: 1 },
+  blueLine: { r: 0.35, g: 0.51, b: 1 },
   gray: { r: 0.58, g: 0.61, b: 0.68 },
-  graySoft: { r: 0.94, g: 0.95, b: 0.97 },
-  text: { r: 0.03, g: 0.06, b: 0.12 },
+  graySoft: { r: 0.96, g: 0.96, b: 0.97 },
+  grayLine: { r: 0.75, g: 0.76, b: 0.79 },
+  orange: { r: 1, g: 0.66, b: 0.32 },
+  orangeSoft: { r: 1, g: 0.93, b: 0.84 },
+  text: { r: 0.11, g: 0.11, b: 0.14 },
   white: { r: 1, g: 1, b: 1 },
   red: { r: 0.88, g: 0.08, b: 0.16 },
   redSoft: { r: 1, g: 0.94, b: 0.95 },
   yellowSoft: { r: 1, g: 0.98, b: 0.86 }
+};
+
+var NODE_STYLE = {
+  process: { width: 180, height: 72, fontSize: 16, lineHeight: 22 },
+  terminator: { width: 180, height: 72, fontSize: 16, lineHeight: 22 },
+  decision: { width: 200, height: 120, fontSize: 16 }
 };
 
 function solid(color, opacity) {
@@ -254,19 +263,17 @@ function assignRanks(flow) {
 }
 
 function measureNode(node) {
-  // Process nodes share one predictable size. A 180x72 frame comfortably
-  // supports one to three centered 13px lines and keeps columns consistent.
-  var width = 180;
-  var height = 72;
+  // Process and terminator nodes share one predictable size.
+  var width = NODE_STYLE.process.width;
+  var height = NODE_STYLE.process.height;
 
   if (node.type === "terminator") {
-    width = 160;
-    height = 56;
+    width = NODE_STYLE.terminator.width;
+    height = NODE_STYLE.terminator.height;
   }
   if (node.type === "decision") {
-    // Fixed size: text adapts (font reduction + wrapping) inside the diamond
-    node.width = 130;
-    node.height = 88;
+    node.width = NODE_STYLE.decision.width;
+    node.height = NODE_STYLE.decision.height;
     return;
   }
 
@@ -465,12 +472,11 @@ async function createScreenPill(code, url) {
   return pill;
 }
 
-// Creates a text node sized to fit inside a diamond.
-// Tries font sizes 13 → 11 → 10 → 9, wrapping at the diamond's usable width.
+// Creates a 16px-first text node sized to fit inside a diamond.
 async function createDecisionLabel(label, nodeWidth, nodeHeight) {
-  var maxW = Math.round(nodeWidth * 0.56);   // usable width inside the rhombus
-  var maxH = Math.round(nodeHeight * 0.50);  // usable height inside the rhombus
-  var fontSizes = [13, 11, 10, 9];
+  var maxW = Math.round(nodeWidth * 0.58);
+  var maxH = Math.round(nodeHeight * 0.54);
+  var fontSizes = [NODE_STYLE.decision.fontSize, 15, 14, 13];
   var result = null;
 
   for (var i = 0; i < fontSizes.length; i++) {
@@ -494,8 +500,8 @@ async function createDecisionLabel(label, nodeWidth, nodeHeight) {
 async function createProcessLabel(label, nodeWidth) {
   var text = figma.createText();
   text.fontName = await loadFont("Medium");
-  text.fontSize = 13;
-  text.lineHeight = { value: 18, unit: "PIXELS" };
+  text.fontSize = NODE_STYLE.process.fontSize;
+  text.lineHeight = { value: NODE_STYLE.process.lineHeight, unit: "PIXELS" };
   text.textAlignHorizontal = "CENTER";
   text.textAlignVertical = "CENTER";
   text.fills = [solid(COLORS.text)];
@@ -524,19 +530,21 @@ async function createNodeFrame(node, options) {
   frame.clipsContent = false;
 
   if (node.type === "terminator") {
-    frame.cornerRadius = roundValue(Math.max(24, node.height / 2), options);
-    frame.fills = [solid(COLORS.blueSoft)];
-    frame.strokes = [solid(COLORS.blueLine)];
-    frame.strokeWeight = 1.5;
+    frame.cornerRadius = roundValue(node.height / 2, options);
+    frame.fills = [solid(COLORS.graySoft)];
+    frame.strokes = [solid(COLORS.grayLine)];
+    frame.strokeWeight = 2;
+    frame.paddingTop = 8;
+    frame.paddingBottom = 8;
   } else if (node.type === "decision") {
     frame.cornerRadius = 0;
     frame.fills = [];
     frame.strokes = [];
   } else {
-    frame.cornerRadius = 0;
+    frame.cornerRadius = 8;
     frame.fills = [solid(COLORS.blueSoft)];
     frame.strokes = [solid(COLORS.blue)];
-    frame.strokeWeight = 1.5;
+    frame.strokeWeight = 2;
     frame.paddingTop = 8;
     frame.paddingBottom = 8;
   }
@@ -561,7 +569,7 @@ async function createNodeFrame(node, options) {
   } else if (node.type === "process") {
     label = await createProcessLabel(node.label, node.width);
   } else {
-    label = await createTextNode(normalizeLabel(node.label), 13, "Medium", COLORS.text);
+    label = await createProcessLabel(node.label, node.width);
   }
   label.name = node.id + "_text";
   frame.appendChild(label);
@@ -578,7 +586,7 @@ function diamondSvgText(width, height) {
     [1, h / 2]
   ].map(function (p) { return p[0] + "," + p[1]; }).join(" ");
   return '<svg xmlns="http://www.w3.org/2000/svg" width="' + w + '" height="' + h + '" viewBox="0 0 ' + w + ' ' + h + '">' +
-    '<polygon points="' + points + '" fill="#FFFCE0" stroke="#4361EE" stroke-width="1.5"/>' +
+    '<polygon points="' + points + '" fill="#FFEFD6" stroke="#FFA852" stroke-width="2"/>' +
     '</svg>';
 }
 

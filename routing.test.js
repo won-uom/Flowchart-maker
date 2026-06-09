@@ -28,7 +28,8 @@ vm.runInContext(
       segmentHitsNode,
       shouldUseNativeConnectors,
       getNativeConnectorMagnets,
-      applyNativeCaptionBackground
+      applyNativeCaptionBackground,
+      NODE_STYLE
     };
   `,
   context
@@ -36,6 +37,15 @@ vm.runInContext(
 
 const api = context.routingApi;
 const options = { gapX: 110, gapY: 70, roundValues: true };
+
+assert.equal(api.NODE_STYLE.process.fontSize, 16);
+assert.deepEqual(
+  JSON.parse(JSON.stringify(api.NODE_STYLE.process)),
+  JSON.parse(JSON.stringify(api.NODE_STYLE.terminator)),
+  "process and terminator nodes should share dimensions and typography"
+);
+assert.ok(api.NODE_STYLE.decision.width > api.NODE_STYLE.process.width);
+assert.ok(api.NODE_STYLE.decision.height > api.NODE_STYLE.process.height);
 
 assert.equal(
   api.shouldUseNativeConnectors("auto", "figjam"),
@@ -81,13 +91,20 @@ flowchart LR
 A["한 줄"]
 B["두 줄\\n텍스트"]
 C["세 줄\\n텍스트\\n예시"]
+D(["시작/종료"])
+E{"조건 판단"}
 A --> B
 B --> C
+C --> D
+D --> E
 `);
-  flow.nodes.forEach((node) => {
+  flow.nodes.filter((node) => node.type !== "decision").forEach((node) => {
     assert.equal(node.width, 180, "process nodes should use one shared width");
     assert.equal(node.height, 72, "process nodes should use one shared height");
   });
+  const decision = flow.nodes.find((node) => node.type === "decision");
+  assert.equal(decision.width, 200);
+  assert.equal(decision.height, 120);
 }
 
 {
