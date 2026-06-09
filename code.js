@@ -986,6 +986,11 @@ async function createHeader(flow, root) {
   }
 }
 
+function shouldUseNativeConnectors(lineMode, editorType) {
+  return lineMode === "connector" ||
+    (lineMode === "auto" && editorType === "figjam");
+}
+
 async function createFlowchart(message) {
   var options = {
     gapX: message.gapX,
@@ -1014,10 +1019,13 @@ async function createFlowchart(message) {
   flow.nodes.forEach(function (node) { nodesById[node.id] = node; });
   flow.nodeById = nodesById;
   var routingContext = buildRoutingContext(flow);
-  root.resize(
-    root.width,
-    Math.max(root.height, routingContext.bottomLane + flow.edges.length * 14 + 48)
-  );
+  var useNativeConnectors = shouldUseNativeConnectors(options.lineMode, figma.editorType);
+  if (!useNativeConnectors) {
+    root.resize(
+      root.width,
+      Math.max(root.height, routingContext.bottomLane + flow.edges.length * 14 + 48)
+    );
+  }
 
   // Create node frames
   var nodeFrames = {};
@@ -1042,10 +1050,10 @@ async function createFlowchart(message) {
     }
   }
 
-  // Vector routing is the default because it preserves collision avoidance,
-  // orthogonal lanes, and caption backgrounds in both Figma and FigJam.
+  // Auto mode keeps FigJam's native, node-attached connectors. Figma and
+  // environments without connector support use the vector router as fallback.
   for (var e = 0; e < flow.edges.length; e += 1) {
-    if (options.lineMode === "connector") {
+    if (useNativeConnectors) {
       await createFigJamConnector(flow.edges[e], nodesById, nodeFrames, root, options, routingContext);
     } else {
       await createVectorEdge(flow.edges[e], nodesById, root, options, routingContext);

@@ -25,7 +25,8 @@ vm.runInContext(
       buildRoutingContext,
       connectorPoints,
       getEdgeLabelPlacement,
-      segmentHitsNode
+      segmentHitsNode,
+      shouldUseNativeConnectors
     };
   `,
   context
@@ -33,6 +34,22 @@ vm.runInContext(
 
 const api = context.routingApi;
 const options = { gapX: 110, gapY: 70, roundValues: true };
+
+assert.equal(
+  api.shouldUseNativeConnectors("auto", "figjam"),
+  true,
+  "FigJam auto mode should keep native node-attached connectors"
+);
+assert.equal(
+  api.shouldUseNativeConnectors("auto", "figma"),
+  false,
+  "Figma auto mode should use the vector fallback"
+);
+assert.equal(
+  api.shouldUseNativeConnectors("vector", "figjam"),
+  false,
+  "explicit vector mode should remain available in FigJam"
+);
 
 function prepare(code) {
   const flow = api.parseFlow(code, "");
