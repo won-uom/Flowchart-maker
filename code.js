@@ -943,6 +943,14 @@ function arrowPoints(end, angle, length, width) {
 
 async function createEdgeLabel(label, x, y, root, options) {
   if (!label) return null;
+  var pill = await createEdgeLabelPill(label);
+  root.appendChild(pill);
+  pill.x = roundValue(x - pill.width / 2, options);
+  pill.y = roundValue(y - pill.height / 2, options);
+  return pill;
+}
+
+async function createEdgeLabelPill(label) {
   var pill = figma.createFrame();
   pill.name = "edge-label." + label;
   pill.layoutMode = "HORIZONTAL";
@@ -959,9 +967,6 @@ async function createEdgeLabel(label, x, y, root, options) {
   pill.strokes = [];
   var text = await createTextNode(label, 14, "Semi Bold", COLORS.white);
   pill.appendChild(text);
-  root.appendChild(pill);
-  pill.x = roundValue(x - pill.width / 2, options);
-  pill.y = roundValue(y - pill.height / 2, options);
   return pill;
 }
 
@@ -1018,6 +1023,45 @@ function applyNativeCaptionBackground(connector) {
   }
 }
 
+function shouldAttachCaptionToDestination(edge) {
+  return Boolean(edge && edge.label && edge.outCount > 1);
+}
+
+function getDestinationCaptionSide(fromNode, toNode) {
+  if (!fromNode || !toNode) return "LEFT";
+  var fromCenter = nodeCenter(fromNode);
+  var toCenter = nodeCenter(toNode);
+  if (fromCenter.x < toNode.x) return "LEFT";
+  if (fromCenter.x > toNode.x + toNode.width) return "RIGHT";
+  if (fromCenter.y < toNode.y) return "TOP";
+  if (fromCenter.y > toNode.y + toNode.height) return "BOTTOM";
+  return "LEFT";
+}
+
+async function createDestinationCaption(edge, fromNode, toNode, toFrame, options) {
+  var pill = await createEdgeLabelPill(edge.label);
+  pill.name = "edge-label.destination." + edge.from + "_to_" + edge.to;
+  toFrame.appendChild(pill);
+  if ("layoutPositioning" in pill) pill.layoutPositioning = "ABSOLUTE";
+
+  var side = getDestinationCaptionSide(fromNode, toNode);
+  var offset = 12;
+  if (side === "LEFT") {
+    pill.x = roundValue(-pill.width - offset, options);
+    pill.y = roundValue((toNode.height - pill.height) / 2, options);
+  } else if (side === "RIGHT") {
+    pill.x = roundValue(toNode.width + offset, options);
+    pill.y = roundValue((toNode.height - pill.height) / 2, options);
+  } else if (side === "TOP") {
+    pill.x = roundValue((toNode.width - pill.width) / 2, options);
+    pill.y = roundValue(-pill.height - offset, options);
+  } else {
+    pill.x = roundValue((toNode.width - pill.width) / 2, options);
+    pill.y = roundValue(toNode.height + offset, options);
+  }
+  return pill;
+}
+
 // Tries native connectors first (works in FigJam); falls back to vector SVG if unavailable.
 async function createFigJamConnector(edge, nodesById, nodeFrames, root, options, routingContext) {
   if (!figma.createConnector) {
@@ -1041,10 +1085,21 @@ async function createFigJamConnector(edge, nodesById, nodeFrames, root, options,
     connector.strokeWeight = 1.5;
     if (edge.dashed) connector.dashPattern = [6, 5];
     if (edge.label && connector.text) {
-      connector.text.fontName = await loadFont("Semi Bold");
-      connector.text.characters = edge.label;
-      connector.text.fontSize = 14;
-      applyNativeCaptionBackground(connector);
+      if (shouldAttachCaptionToDestination(edge)) {
+        connector.text.characters = "";
+        await createDestinationCaption(
+          edge,
+          fromNode,
+          toNode,
+          nodeFrames[edge.to],
+          options
+        );
+      } else {
+        connector.text.fontName = await loadFont("Semi Bold");
+        connector.text.characters = edge.label;
+        connector.text.fontSize = 14;
+        applyNativeCaptionBackground(connector);
+      }
     }
   } catch (error) {
     if (connector) connector.remove();

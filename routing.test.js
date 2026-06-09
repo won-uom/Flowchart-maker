@@ -29,6 +29,8 @@ vm.runInContext(
       shouldUseNativeConnectors,
       getNativeConnectorMagnets,
       applyNativeCaptionBackground,
+      shouldAttachCaptionToDestination,
+      getDestinationCaptionSide,
       NODE_STYLE
     };
   `,
@@ -62,6 +64,25 @@ assert.equal(
   api.shouldUseNativeConnectors("vector", "figjam"),
   false,
   "explicit vector mode should remain available in FigJam"
+);
+
+assert.equal(
+  api.shouldAttachCaptionToDestination({ label: "조건", outCount: 4 }),
+  true,
+  "branch captions should attach to their destination node"
+);
+assert.equal(
+  api.shouldAttachCaptionToDestination({ label: "조건", outCount: 1 }),
+  false,
+  "single-flow captions should keep native center placement"
+);
+assert.equal(
+  api.getDestinationCaptionSide(
+    { x: 0, y: 0, width: 180, height: 72 },
+    { x: 300, y: 200, width: 180, height: 72 }
+  ),
+  "LEFT",
+  "a rightward branch caption should sit immediately left of its destination"
 );
 
 {
