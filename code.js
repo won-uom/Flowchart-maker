@@ -278,6 +278,95 @@ function measureNode(node) {
   node.height = height;
 }
 
+function layoutSubtreeBands(flow, nodeById, gapY, marginY) {
+  var incoming = {};
+  var children = {};
+  var metrics = {};
+  flow.nodes.forEach(function (node) {
+    incoming[node.id] = [];
+    children[node.id] = [];
+  });
+
+  flow.edges.forEach(function (edge) {
+    var from = nodeById[edge.from];
+    var to = nodeById[edge.to];
+    if (!from || !to || edge.feedback || from.rank >= to.rank) return;
+    incoming[to.id].push(edge);
+  });
+
+  // A node with several incoming edges belongs to one primary parent for
+  // layout purposes. Other incoming edges remain visible as merge lines.
+  var owner = {};
+  flow.nodes.forEach(function (node) {
+    var candidates = incoming[node.id].sort(function (a, b) {
+      var aDistance = node.rank - nodeById[a.from].rank;
+      var bDistance = node.rank - nodeById[b.from].rank;
+      return aDistance === bDistance ? a.order - b.order : aDistance - bDistance;
+    });
+    if (!candidates.length) return;
+    var primary = candidates[0];
+    owner[node.id] = primary.from;
+    children[primary.from].push(primary);
+  });
+
+  Object.keys(children).forEach(function (id) {
+    children[id].sort(function (a, b) { return a.order - b.order; });
+  });
+
+  function measureSubtree(node) {
+    if (metrics[node.id]) return metrics[node.id];
+
+    var childEdges = children[node.id];
+    var placements = [];
+    var rootCenter = node.height / 2;
+    var minTop = 0;
+    var maxBottom = node.height;
+    var previousBottom = null;
+
+    childEdges.forEach(function (edge, index) {
+      var child = nodeById[edge.to];
+      var childMetric = measureSubtree(child);
+      var childTop = index === 0
+        ? rootCenter - childMetric.rootCenter
+        : previousBottom + gapY;
+      placements.push({ id: child.id, top: childTop });
+      minTop = Math.min(minTop, childTop);
+      previousBottom = childTop + childMetric.height;
+      maxBottom = Math.max(maxBottom, previousBottom);
+    });
+
+    var shift = minTop < 0 ? -minTop : 0;
+    placements.forEach(function (placement) { placement.top += shift; });
+    metrics[node.id] = {
+      height: maxBottom + shift,
+      rootCenter: rootCenter + shift,
+      children: placements
+    };
+    return metrics[node.id];
+  }
+
+  function placeSubtree(node, top) {
+    var metric = metrics[node.id];
+    node.y = top + metric.rootCenter - node.height / 2;
+    metric.children.forEach(function (placement) {
+      placeSubtree(nodeById[placement.id], top + placement.top);
+    });
+  }
+
+  var roots = flow.nodes.filter(function (node) {
+    return !owner[node.id];
+  }).sort(function (a, b) { return a.order - b.order; });
+
+  var cursorY = marginY;
+  roots.forEach(function (root) {
+    var metric = measureSubtree(root);
+    placeSubtree(root, cursorY);
+    cursorY += metric.height + gapY;
+  });
+
+  return Math.max(marginY, cursorY - gapY);
+}
+
 function layoutFlow(flow, options) {
   assignRanks(flow);
   flow.nodes.forEach(measureNode);
@@ -298,9 +387,6 @@ function layoutFlow(flow, options) {
   var gapY = Number(options.gapY) || 70;
   var marginX = 80;
   var marginY = 112;
-  var baseCenterY = marginY + Math.max.apply(null, flow.nodes.map(function (node) {
-    return node.height;
-  })) / 2;
   var rankKeys = Object.keys(ranks).map(Number).sort(function (a, b) { return a - b; });
   var rankX = {};
   var cursorX = marginX;
@@ -314,69 +400,10 @@ function layoutFlow(flow, options) {
     cursorX += maxW + gapX;
   });
 
-  var incomingByNode = {};
-  flow.nodes.forEach(function (node) { incomingByNode[node.id] = []; });
-  flow.edges.forEach(function (edge) {
-    var from = nodeById[edge.from];
-    var to = nodeById[edge.to];
-    if (!from || !to || edge.feedback || from.rank >= to.rank) return;
-    incomingByNode[to.id].push(from);
+  flow.nodes.forEach(function (node) {
+    node.x = rankX[node.rank];
   });
-
-  var maxBottom = marginY;
-  rankKeys.forEach(function (rank, rankIndex) {
-    var column = ranks[rank];
-    if (rankIndex === 0) {
-      var firstY = baseCenterY - column[0].height / 2;
-      column.forEach(function (node) {
-        node.x = rankX[rank];
-        node.y = firstY;
-        node.desiredCenterY = firstY + node.height / 2;
-        firstY += node.height + gapY;
-        maxBottom = Math.max(maxBottom, node.y + node.height);
-      });
-      return;
-    }
-
-    column.forEach(function (node) {
-      var predecessors = incomingByNode[node.id];
-      if (predecessors.length) {
-        var centers = predecessors.map(function (pred) {
-          return pred.y + pred.height / 2;
-        }).sort(function (a, b) { return a - b; });
-        node.desiredCenterY = centers[Math.floor(centers.length / 2)];
-      } else {
-        node.desiredCenterY = baseCenterY + node.order * 4;
-      }
-    });
-    column.sort(function (a, b) {
-      return a.desiredCenterY === b.desiredCenterY
-        ? a.order - b.order
-        : a.desiredCenterY - b.desiredCenterY;
-    });
-
-    var previousBottom = marginY - gapY;
-    column.forEach(function (node) {
-      node.x = rankX[rank];
-      node.y = Math.max(node.desiredCenterY - node.height / 2, previousBottom + gapY);
-      previousBottom = node.y + node.height;
-    });
-
-    // Move the column upward when collision resolution pushed it farther down
-    // than necessary, while keeping the top header margin intact.
-    for (var idx = column.length - 2; idx >= 0; idx -= 1) {
-      var current = column[idx];
-      var next = column[idx + 1];
-      current.y = Math.min(current.y, next.y - gapY - current.height);
-    }
-    if (column.length && column[0].y < marginY) {
-      var shift = marginY - column[0].y;
-      column.forEach(function (node) { node.y += shift; });
-    }
-    column.forEach(function (node) {
-      maxBottom = Math.max(maxBottom, node.y + node.height);
-    });
-  });
+  var maxBottom = layoutSubtreeBands(flow, nodeById, gapY, marginY);
 
   var width = Math.max(900, cursorX + marginX);
   var height = Math.max(520, maxBottom + marginY);

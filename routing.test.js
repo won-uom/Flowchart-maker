@@ -76,6 +76,44 @@ B --> C["완료"]
 {
   const flow = prepare(`
 flowchart LR
+R["부모"]
+P1["첫 번째 부모"]
+P2["두 번째 부모"]
+A1["첫 번째 자식"]
+A2["두 번째 자식"]
+L1["긴 분기 1"]
+L2["긴 분기 2"]
+B1["다음 부모의 자식"]
+R --> P1
+R --> P2
+P1 --> A1
+P1 --> A2
+A1 --> L1
+A1 --> L2
+P2 --> B1
+`);
+  const byId = flow.nodeById;
+  const firstBranchBottom = Math.max(
+    byId.P1.y + byId.P1.height,
+    byId.A1.y + byId.A1.height,
+    byId.A2.y + byId.A2.height,
+    byId.L1.y + byId.L1.height,
+    byId.L2.y + byId.L2.height
+  );
+  assert.ok(
+    byId.P2.y >= firstBranchBottom + options.gapY,
+    "the next parent branch should start below the previous parent's full subtree"
+  );
+  assert.equal(
+    byId.R.y + byId.R.height / 2,
+    byId.P1.y + byId.P1.height / 2,
+    "the primary child should stay on the parent's main horizontal flow"
+  );
+}
+
+{
+  const flow = prepare(`
+flowchart LR
 A{"분기"}
 A -->|main| B["주 흐름"]
 A -->|other| D["보조 흐름"]

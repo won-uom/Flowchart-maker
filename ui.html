@@ -593,7 +593,6 @@ D4 -->|오류| E1
 
       var rks = Object.keys(ranks).map(Number).sort(function(a, b) { return a - b; });
       var gX = 44, gY = 24, mX = 24, mY = 24;
-      var baseCenterY = mY + Math.max.apply(null, nodes.map(function(n) { return n.h; })) / 2;
       var cx = mX;
       var rankX = {};
       rks.forEach(function(r) {
@@ -602,60 +601,80 @@ D4 -->|오류| E1
         cx += mw + gX;
       });
 
-      var incomingByNode = {};
-      nodes.forEach(function(n) { incomingByNode[n.id] = []; });
+      var incomingByNode = {}, childrenByNode = {}, owner = {}, metrics = {};
+      nodes.forEach(function(n) {
+        incomingByNode[n.id] = [];
+        childrenByNode[n.id] = [];
+        n.x = rankX[n.rank];
+      });
       edges.forEach(function(e) {
         var f = byId[e.from], t = byId[e.to];
         if (!f || !t || e.feedback || f.rank >= t.rank) return;
-        incomingByNode[t.id].push(f);
+        incomingByNode[t.id].push(e);
       });
 
-      var maxBottom = mY;
-      rks.forEach(function(r, rankIndex) {
-        var col = ranks[r];
-        if (rankIndex === 0) {
-          var firstY = baseCenterY - col[0].h / 2;
-          col.forEach(function(n) {
-            n.x = rankX[r]; n.y = firstY;
-            n.desiredY = firstY + n.h / 2;
-            firstY += n.h + gY;
-            maxBottom = Math.max(maxBottom, n.y + n.h);
-          });
-          return;
-        }
-        col.forEach(function(n) {
-          var preds = incomingByNode[n.id];
-          if (preds.length) {
-            var centers = preds.map(function(p) {
-              return p.y + p.h / 2;
-            }).sort(function(a, b) { return a - b; });
-            n.desiredY = centers[Math.floor(centers.length / 2)];
-          } else {
-            n.desiredY = baseCenterY + n.order * 2;
-          }
+      nodes.forEach(function(n) {
+        var candidates = incomingByNode[n.id].sort(function(a, b) {
+          var ad = n.rank - byId[a.from].rank;
+          var bd = n.rank - byId[b.from].rank;
+          return ad === bd ? a.order - b.order : ad - bd;
         });
-        col.sort(function(a, b) {
-          return a.desiredY === b.desiredY ? a.order - b.order : a.desiredY - b.desiredY;
-        });
-        var previousBottom = mY - gY;
-        col.forEach(function(n) {
-          n.x = rankX[r];
-          n.y = Math.max(n.desiredY - n.h / 2, previousBottom + gY);
-          previousBottom = n.y + n.h;
-        });
-        for (var i = col.length - 2; i >= 0; i--) {
-          col[i].y = Math.min(col[i].y, col[i + 1].y - gY - col[i].h);
-        }
-        if (col.length && col[0].y < mY) {
-          var shift = mY - col[0].y;
-          col.forEach(function(n) { n.y += shift; });
-        }
-        col.forEach(function(n) {
-          maxBottom = Math.max(maxBottom, n.y + n.h);
-        });
+        if (!candidates.length) return;
+        var primary = candidates[0];
+        owner[n.id] = primary.from;
+        childrenByNode[primary.from].push(primary);
+      });
+      Object.keys(childrenByNode).forEach(function(id) {
+        childrenByNode[id].sort(function(a, b) { return a.order - b.order; });
       });
 
-      return { tw: cx + mX, th: maxBottom + mY };
+      function measureSubtree(n) {
+        if (metrics[n.id]) return metrics[n.id];
+        var placements = [];
+        var rootCenter = n.h / 2;
+        var minTop = 0;
+        var maxBottom = n.h;
+        var previousBottom = null;
+        childrenByNode[n.id].forEach(function(edge, index) {
+          var child = byId[edge.to];
+          var childMetric = measureSubtree(child);
+          var childTop = index === 0
+            ? rootCenter - childMetric.rootCenter
+            : previousBottom + gY;
+          placements.push({id:child.id,top:childTop});
+          minTop = Math.min(minTop, childTop);
+          previousBottom = childTop + childMetric.height;
+          maxBottom = Math.max(maxBottom, previousBottom);
+        });
+        var shift = minTop < 0 ? -minTop : 0;
+        placements.forEach(function(p) { p.top += shift; });
+        metrics[n.id] = {
+          height:maxBottom+shift,
+          rootCenter:rootCenter+shift,
+          children:placements
+        };
+        return metrics[n.id];
+      }
+
+      function placeSubtree(n, top) {
+        var metric = metrics[n.id];
+        n.y = top + metric.rootCenter - n.h / 2;
+        metric.children.forEach(function(p) {
+          placeSubtree(byId[p.id], top + p.top);
+        });
+      }
+
+      var roots = nodes.filter(function(n) {
+        return !owner[n.id];
+      }).sort(function(a, b) { return a.order - b.order; });
+      var cursorY = mY;
+      roots.forEach(function(root) {
+        var metric = measureSubtree(root);
+        placeSubtree(root, cursorY);
+        cursorY += metric.height + gY;
+      });
+
+      return { tw: cx + mX, th: Math.max(mY, cursorY-gY) + mY };
     }
 
     function esc(s) {
