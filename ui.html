@@ -1,0 +1,728 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8"/>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      font-family: Inter, -apple-system, sans-serif;
+      font-size: 12px;
+      color: var(--figma-color-text, #111);
+      background: var(--figma-color-bg, #fff);
+      display: flex;
+      flex-direction: column;
+      height: 100vh;
+      overflow: hidden;
+    }
+
+    /* ── Header ── */
+    .header {
+      padding: 14px 16px 10px;
+      border-bottom: 1px solid var(--figma-color-border, #e5e5e5);
+      flex-shrink: 0;
+    }
+    .header-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 3px;
+    }
+    .logo {
+      width: 22px; height: 22px;
+      background: linear-gradient(135deg, #4361EE 0%, #7B8FFF 100%);
+      border-radius: 6px;
+      display: flex; align-items: center; justify-content: center;
+      flex-shrink: 0;
+    }
+    .logo svg { width: 13px; height: 13px; }
+    .header h1 { font-size: 13px; font-weight: 700; }
+    .header p {
+      font-size: 11px;
+      color: var(--figma-color-text-secondary, #888);
+      line-height: 1.4;
+    }
+
+    /* ── Tabs ── */
+    .tabs {
+      display: flex;
+      border-bottom: 1px solid var(--figma-color-border, #e5e5e5);
+      flex-shrink: 0;
+      padding: 0 16px;
+    }
+    .tab {
+      padding: 7px 12px;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--figma-color-text-secondary, #999);
+      cursor: pointer;
+      border-bottom: 2px solid transparent;
+      margin-bottom: -1px;
+      user-select: none;
+    }
+    .tab.active {
+      color: #4361EE;
+      border-bottom-color: #4361EE;
+    }
+
+    /* ── Panels ── */
+    .panel { display: none; flex-direction: column; flex: 1; overflow: hidden; }
+    .panel.active { display: flex; }
+
+    .panel-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px 16px;
+    }
+    .panel-scroll::-webkit-scrollbar { width: 4px; }
+    .panel-scroll::-webkit-scrollbar-thumb {
+      background: var(--figma-color-border, #ddd);
+      border-radius: 2px;
+    }
+
+    /* ── Form elements ── */
+    .form-row { margin-bottom: 10px; }
+
+    label {
+      display: block;
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--figma-color-text, #111);
+      margin-bottom: 4px;
+    }
+
+    textarea, input, select {
+      width: 100%;
+      border: 1px solid var(--figma-color-border, #ddd);
+      border-radius: 6px;
+      color: var(--figma-color-text, #111);
+      background: var(--figma-color-bg-secondary, #f7f8fa);
+      font-family: inherit;
+      font-size: 11px;
+      transition: border-color 0.12s;
+    }
+    textarea:focus, input:focus, select:focus {
+      outline: none;
+      border-color: #4361EE;
+      box-shadow: 0 0 0 2px rgba(67,97,238,.12);
+    }
+
+    #flow-code {
+      min-height: 200px;
+      padding: 10px;
+      resize: vertical;
+      font-family: "SF Mono", Consolas, "Courier New", monospace;
+      font-size: 11px;
+      line-height: 1.5;
+    }
+
+    input, select {
+      height: 32px;
+      padding: 0 10px;
+    }
+
+    .grid-2 {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 10px;
+    }
+
+    /* ── Preview ── */
+    .preview-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 5px;
+    }
+    .preview-label { font-size: 11px; font-weight: 600; }
+    .preview-count {
+      font-size: 10px;
+      color: var(--figma-color-text-secondary, #999);
+    }
+
+    .preview-box {
+      border: 1px solid var(--figma-color-border, #e5e5e5);
+      border-radius: 8px;
+      background: #F6F7FB;
+      height: 120px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      position: relative;
+    }
+    .preview-empty {
+      font-size: 11px;
+      color: var(--figma-color-text-tertiary, #bbb);
+      pointer-events: none;
+    }
+
+    /* ── Collapsible ── */
+    .collapsible-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 7px 0;
+      cursor: pointer;
+      user-select: none;
+    }
+    .collapsible-title {
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--figma-color-text-secondary, #888);
+    }
+    .collapsible-icon {
+      font-size: 10px;
+      color: var(--figma-color-text-secondary, #999);
+      transition: transform 0.15s;
+    }
+    .collapsible-icon.open { transform: rotate(180deg); }
+    .collapsible-body { display: none; padding-bottom: 8px; }
+    .collapsible-body.open { display: block; }
+
+    /* ── Options tab: toggle group ── */
+    .section-label {
+      font-size: 10px;
+      font-weight: 700;
+      letter-spacing: .06em;
+      text-transform: uppercase;
+      color: var(--figma-color-text-secondary, #aaa);
+      margin-bottom: 8px;
+      margin-top: 4px;
+    }
+
+    .toggle-group {
+      background: var(--figma-color-bg-secondary, #f7f8fa);
+      border: 1px solid var(--figma-color-border, #e5e5e5);
+      border-radius: 8px;
+      overflow: hidden;
+    }
+    .toggle-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 9px 12px;
+      border-bottom: 1px solid var(--figma-color-border, #e5e5e5);
+    }
+    .toggle-item:last-child { border-bottom: none; }
+    .toggle-text { font-size: 11px; font-weight: 500; }
+    .toggle-desc { font-size: 10px; color: var(--figma-color-text-secondary, #999); margin-top: 1px; }
+
+    /* native checkbox styling */
+    input[type="checkbox"] {
+      width: 14px !important;
+      height: 14px !important;
+      accent-color: #4361EE;
+      cursor: pointer;
+    }
+
+    /* ── Hint ── */
+    .hint {
+      padding: 8px 10px;
+      border-radius: 6px;
+      background: #EEF1FF;
+      border-left: 3px solid #4361EE;
+      font-size: 10px;
+      line-height: 1.55;
+      color: #5566AA;
+    }
+
+    /* ── Footer ── */
+    .footer {
+      padding: 10px 16px;
+      border-top: 1px solid var(--figma-color-border, #e5e5e5);
+      display: flex;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    button {
+      height: 34px;
+      padding: 0 18px;
+      border-radius: 7px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      border: none;
+      transition: opacity .12s, transform .08s;
+      font-family: inherit;
+    }
+    button:active { transform: scale(.97); }
+
+    .btn-primary {
+      background: #4361EE;
+      color: #fff;
+      flex: 1;
+    }
+    .btn-primary:hover { background: #3352DD; }
+
+    .btn-secondary {
+      background: var(--figma-color-bg-secondary, #f0f0f0);
+      color: var(--figma-color-text, #111);
+      border: 1px solid var(--figma-color-border, #ddd);
+    }
+    .btn-secondary:hover { background: var(--figma-color-bg-tertiary, #e8e8e8); }
+
+    #status {
+      font-size: 11px;
+      color: var(--figma-color-text-danger, #d92b2b);
+      padding: 0 16px 8px;
+      min-height: 0;
+      flex-shrink: 0;
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Header -->
+  <div class="header">
+    <div class="header-row">
+      <div class="logo">
+        <svg viewBox="0 0 13 13" fill="none" xmlns="http://www.w3.org/2000/svg">
+          <rect x="1" y="1" width="4" height="3" rx="1" fill="white" fill-opacity=".9"/>
+          <rect x="8" y="5" width="4" height="3" rx="1" fill="white" fill-opacity=".9"/>
+          <rect x="1" y="9" width="4" height="3" rx="1" fill="white" fill-opacity=".9"/>
+          <line x1="5" y1="2.5" x2="8" y2="6.5" stroke="white" stroke-opacity=".7" stroke-width="1"/>
+          <line x1="5" y1="10.5" x2="8" y2="6.5" stroke="white" stroke-opacity=".7" stroke-width="1"/>
+        </svg>
+      </div>
+      <h1>Flowchart Maker</h1>
+    </div>
+    <p>Mermaid 문법으로 플로우차트를 생성합니다</p>
+  </div>
+
+  <!-- Tabs -->
+  <div class="tabs">
+    <div class="tab active" data-tab="code">코드 편집</div>
+    <div class="tab" data-tab="options">설정</div>
+  </div>
+
+  <!-- Code tab -->
+  <div class="panel active" id="tab-code">
+    <div class="panel-scroll">
+
+      <!-- Preview -->
+      <div class="form-row">
+        <div class="preview-header">
+          <span class="preview-label">미리보기</span>
+          <span class="preview-count" id="preview-count"></span>
+        </div>
+        <div class="preview-box" id="preview-box">
+          <span class="preview-empty" id="preview-empty">코드를 입력하면 미리보기가 표시됩니다</span>
+        </div>
+      </div>
+
+      <!-- Flow code -->
+      <div class="form-row">
+        <label for="flow-code">플로우 코드</label>
+        <textarea id="flow-code">title: 로그인 + OTP 인증 플로우
+desc: 가입된 계정 정보 및 OTP 인증 완료 시에만 접근 가능합니다.
+
+flowchart LR
+S1(["관리자 로그인\n시도"])
+N1["아이디/비밀번호\n입력 [F00-S01]"]
+N2["입력값 유효성 검증\n(클라이언트)"]
+D1{"필수값\n누락?"}
+N3["서버 인증 요청"]
+D2{"입력 정보\n일치 여부"}
+D3{"계정 상태\n확인"}
+N4["6자리 OTP 코드 입력 [F00-S10]"]
+D4{"OTP\n검증"}
+S2(["메인화면으로\n이동 [F00-S10]"])
+E1["에러메시지\n필드 노출"]
+E2(["[계정 잠금 상태]\n인라인 에러 메시지"])
+
+S1 --> N1
+N1 --> N2
+N2 --> D1
+D1 -->|Y| E1
+E1 -.->|재시도| N1
+D1 -->|N| N3
+N3 --> D2
+D2 -->|Y| D3
+D2 -->|N (5회)| E2
+D3 -->|승인 활성화| N4
+N4 --> D4
+D4 -->|인증 성공| S2
+D4 -->|오류| E1
+
+@F00-S01=https://www.figma.com/
+@F00-S10=https://www.figma.com/</textarea>
+      </div>
+
+      <!-- Screen map (collapsible) -->
+      <div>
+        <div class="collapsible-header" id="screenmap-toggle">
+          <span class="collapsible-title">화면 코드 링크 매핑</span>
+          <span class="collapsible-icon" id="screenmap-icon">▾</span>
+        </div>
+        <div class="collapsible-body" id="screenmap-body">
+          <textarea id="screen-map" style="min-height:60px;font-family:'SF Mono',Consolas,monospace;font-size:11px" placeholder="F00-S01=https://figma.com/file/...&#10;F00-S10=https://figma.com/file/..."></textarea>
+          <div class="hint" style="margin-top:8px">
+            노드 라벨에 <b>[F00-S01]</b> 또는 코드 하단에 <b>@F00-S01=URL</b> 형식으로 작성
+          </div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- Options tab -->
+  <div class="panel" id="tab-options">
+    <div class="panel-scroll">
+
+      <div class="section-label">레이아웃</div>
+      <div class="form-row grid-2">
+        <div>
+          <label for="gap-x">가로 간격</label>
+          <input id="gap-x" type="number" value="110"/>
+        </div>
+        <div>
+          <label for="gap-y">세로 간격</label>
+          <input id="gap-y" type="number" value="70"/>
+        </div>
+      </div>
+
+      <div class="form-row grid-2">
+        <div>
+          <label for="direction">방향</label>
+          <select id="direction">
+            <option value="LR" selected>왼쪽 → 오른쪽</option>
+            <option value="TB">위 → 아래</option>
+          </select>
+        </div>
+        <div>
+          <label for="line-mode">화살표</label>
+          <select id="line-mode">
+            <option value="auto" selected>자동 (커넥터 우선)</option>
+            <option value="vector">벡터 SVG</option>
+            <option value="connector">FigJam 커넥터</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="section-label" style="margin-top:12px">옵션</div>
+      <div class="toggle-group">
+        <div class="toggle-item">
+          <div>
+            <div class="toggle-text">좌표/크기 정수 보정</div>
+            <div class="toggle-desc">픽셀 단위 정렬 보정</div>
+          </div>
+          <input type="checkbox" id="round-values" checked/>
+        </div>
+        <div class="toggle-item">
+          <div>
+            <div class="toggle-text">화면 코드 뱃지</div>
+            <div class="toggle-desc">노드 상단에 반쯤 겹쳐 표시</div>
+          </div>
+          <input type="checkbox" id="screen-pills" checked/>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- Error status -->
+  <div id="status"></div>
+
+  <!-- Footer -->
+  <div class="footer">
+    <button class="btn-primary" id="create">플로우차트 생성</button>
+    <button class="btn-secondary" id="cancel">닫기</button>
+  </div>
+
+  <script>
+    // ── Tab switching ──────────────────────────────────────────
+    document.querySelectorAll('.tab').forEach(function(tab) {
+      tab.addEventListener('click', function() {
+        document.querySelectorAll('.tab').forEach(function(t) { t.classList.remove('active'); });
+        document.querySelectorAll('.panel').forEach(function(p) { p.classList.remove('active'); });
+        tab.classList.add('active');
+        document.getElementById('tab-' + tab.dataset.tab).classList.add('active');
+      });
+    });
+
+    // ── Collapsible screen map ─────────────────────────────────
+    document.getElementById('screenmap-toggle').addEventListener('click', function() {
+      var body = document.getElementById('screenmap-body');
+      var icon = document.getElementById('screenmap-icon');
+      var isOpen = body.classList.contains('open');
+      body.classList.toggle('open', !isOpen);
+      icon.classList.toggle('open', !isOpen);
+    });
+
+    // ── Mini preview engine ────────────────────────────────────
+
+    function normalizeLabel(s) {
+      return String(s || '').replace(/\\n/g, '\n').replace(/<br\s*\/?>/gi, '\n').trim();
+    }
+
+    function extractScreenCode(label) {
+      var text = normalizeLabel(label);
+      var m = text.match(/\[([A-Za-z]{1,6}\d{0,4}-S\d{1,4}|F\d{2,4}-S\d{1,4})\]/);
+      if (!m) return { label: text, screenCode: '' };
+      return { label: text.replace(m[0], '').trim(), screenCode: m[1] };
+    }
+
+    function parsePreview(code) {
+      var nodes = {}, order = [], edges = [];
+
+      function nodeId(seg) {
+        var m = String(seg || '').trim().match(/^([A-Za-z0-9_-]+)/);
+        return m ? m[1] : '';
+      }
+
+      function nodeLabel(seg) {
+        var text = String(seg || '').trim();
+        var q = text.match(/["']([^"']+)["']/);
+        if (q) return normalizeLabel(q[1]);
+        var b = text.match(/[\[\(\{]+([^"'\]\)\}]+)[\]\)\}]+/);
+        if (b) return normalizeLabel(b[1]);
+        return '';
+      }
+
+      function nodeType(seg) {
+        if (/\{/.test(seg)) return 'decision';
+        if (/\(\s*\[|\[\s*\(|\(\s*["']/.test(seg)) return 'terminator';
+        return 'process';
+      }
+
+      function ensure(seg) {
+        var id = nodeId(seg);
+        if (!id) return null;
+        if (!nodes[id]) {
+          nodes[id] = { id: id, type: 'process', label: id, screenCode: '', rank: 0, order: order.length };
+          order.push(id);
+        }
+        var lbl = nodeLabel(seg);
+        if (lbl) {
+          var ex = extractScreenCode(lbl);
+          nodes[id].label = ex.label || lbl;
+          nodes[id].screenCode = ex.screenCode;
+          nodes[id].type = nodeType(seg);
+        }
+        return nodes[id];
+      }
+
+      String(code || '').split('\n').forEach(function(raw) {
+        var line = raw.trim();
+        if (!line || line.indexOf('%%') === 0) return;
+        if (/^(flowchart|graph|title:|desc:)/i.test(line)) return;
+        if (/^@?[A-Za-z0-9].*=https?:/.test(line)) return;
+        var em = line.match(/^(.+?)\s*(-\.->|-->|---|==>)\s*(.+)$/);
+        if (em) {
+          var fn = ensure(em[1]);
+          var rest = em[3].trim();
+          var lbl = '';
+          var lm = rest.match(/^\|([^|]+)\|\s*(.+)$/);
+          if (lm) { lbl = lm[1]; rest = lm[2].trim(); }
+          var tn = ensure(rest);
+          if (fn && tn) edges.push({ from: fn.id, to: tn.id, dashed: em[2] === '-.->',  label: lbl });
+          return;
+        }
+        ensure(line);
+      });
+
+      return { nodes: order.map(function(id) { return nodes[id]; }), edges: edges };
+    }
+
+    function layoutPreview(nodes, edges) {
+      var byId = {};
+      nodes.forEach(function(n) { n.rank = 0; byId[n.id] = n; });
+      var inc = {};
+      nodes.forEach(function(n) { inc[n.id] = 0; });
+      edges.forEach(function(e) { if (!e.dashed && inc[e.to] != null) inc[e.to]++; });
+
+      for (var pass = 0; pass < nodes.length + 4; pass++) {
+        edges.forEach(function(e) {
+          var f = byId[e.from], t = byId[e.to];
+          if (!f || !t || e.dashed) return;
+          if (t.rank <= f.rank) t.rank = f.rank + 1;
+        });
+      }
+
+      nodes.forEach(function(n) {
+        var lines = n.label.split('\n');
+        var maxC = Math.max.apply(null, lines.map(function(l) { return l.length; }));
+        n.w = Math.max(52, Math.min(110, maxC * 5 + 18));
+        n.h = n.type === 'decision'
+          ? Math.max(36, lines.length * 10 + 20)
+          : Math.max(24, lines.length * 10 + 12);
+      });
+
+      var ranks = {};
+      nodes.forEach(function(n) {
+        if (!ranks[n.rank]) ranks[n.rank] = [];
+        ranks[n.rank].push(n);
+      });
+
+      var rks = Object.keys(ranks).map(Number).sort(function(a, b) { return a - b; });
+      var gX = 44, gY = 24, mX = 24, mY = 24;
+      var cx = mX;
+      var rankX = {};
+      rks.forEach(function(r) {
+        var mw = Math.max.apply(null, ranks[r].map(function(n) { return n.w; }));
+        rankX[r] = cx;
+        cx += mw + gX;
+      });
+
+      var maxH = 0;
+      rks.forEach(function(r) {
+        var col = ranks[r];
+        var tot = col.reduce(function(s, n) { return s + n.h; }, 0) + Math.max(0, col.length - 1) * gY;
+        if (tot > maxH) maxH = tot;
+      });
+
+      rks.forEach(function(r) {
+        var col = ranks[r];
+        var tot = col.reduce(function(s, n) { return s + n.h; }, 0) + Math.max(0, col.length - 1) * gY;
+        var y = mY + (maxH - tot) / 2;
+        col.forEach(function(n) {
+          n.x = rankX[r]; n.y = y;
+          y += n.h + gY;
+        });
+      });
+
+      return { tw: cx + mX, th: maxH + mY * 2 };
+    }
+
+    function esc(s) {
+      return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+
+    function renderPreview(code) {
+      var box = document.getElementById('preview-box');
+      var empty = document.getElementById('preview-empty');
+      var countEl = document.getElementById('preview-count');
+
+      var parsed = parsePreview(code);
+      if (parsed.nodes.length === 0) {
+        box.innerHTML = '';
+        box.appendChild(empty);
+        empty.style.display = '';
+        countEl.textContent = '';
+        return;
+      }
+
+      var dims = layoutPreview(parsed.nodes, parsed.edges);
+      var byId = {};
+      parsed.nodes.forEach(function(n) { byId[n.id] = n; });
+
+      var bw = box.clientWidth || 488;
+      var bh = 120;
+      var scale = Math.min((bw - 12) / dims.tw, (bh - 8) / dims.th);
+      var vw = Math.round(dims.tw * scale);
+      var vh = Math.round(dims.th * scale);
+
+      var parts = [];
+
+      // Edges
+      parsed.edges.forEach(function(e) {
+        var f = byId[e.from], t = byId[e.to];
+        if (!f || !t) return;
+        var fcx = f.x + f.w / 2, fcy = f.y + f.h / 2;
+        var tcx = t.x + t.w / 2, tcy = t.y + t.h / 2;
+        var sx, sy, ex, ey;
+        if (Math.abs(fcx - tcx) >= Math.abs(fcy - tcy)) {
+          sx = fcx < tcx ? f.x + f.w : f.x;  sy = fcy;
+          ex = fcx < tcx ? t.x : t.x + t.w;  ey = tcy;
+        } else {
+          sx = fcx; sy = fcy < tcy ? f.y + f.h : f.y;
+          ex = tcx; ey = fcy < tcy ? t.y : t.y + t.h;
+        }
+        var dash = e.dashed ? ' stroke-dasharray="5,3"' : '';
+        parts.push('<line x1="'+sx+'" y1="'+sy+'" x2="'+ex+'" y2="'+ey+'" stroke="#5A6C90" stroke-width="1.2"'+dash+' marker-end="url(#arr)"/>');
+
+      });
+
+      // Nodes (drawn after edges so they're on top)
+      parsed.nodes.forEach(function(n) {
+        var lbl = n.label.replace(/\n/g, ' ');
+        if (lbl.length > 18) lbl = lbl.substring(0, 16) + '…';
+        var lx = n.x + n.w / 2, ly = n.y + n.h / 2;
+
+        if (n.type === 'decision') {
+          var pts = [
+            (n.x + n.w/2) + ',' + n.y,
+            (n.x + n.w) + ',' + (n.y + n.h/2),
+            (n.x + n.w/2) + ',' + (n.y + n.h),
+            n.x + ',' + (n.y + n.h/2)
+          ].join(' ');
+          // Matches diamondSvgText: fill #FFFCE0, stroke #4361EE
+          parts.push('<polygon points="'+pts+'" fill="#FFFCE0" stroke="#4361EE" stroke-width="1"/>');
+        } else if (n.type === 'terminator') {
+          var r = Math.min(n.h / 2, 12);
+          // Matches blueSoft + blueLine
+          parts.push('<rect x="'+n.x+'" y="'+n.y+'" width="'+n.w+'" height="'+n.h+'" rx="'+r+'" fill="#EDF5FF" stroke="#3D69BD" stroke-width="1"/>');
+        } else {
+          // Matches blueSoft + blue
+          parts.push('<rect x="'+n.x+'" y="'+n.y+'" width="'+n.w+'" height="'+n.h+'" rx="3" fill="#EDF5FF" stroke="#457AF2" stroke-width="1"/>');
+        }
+        parts.push('<text x="'+lx+'" y="'+ly+'" text-anchor="middle" dominant-baseline="central" fill="#222" font-size="7" font-family="Inter,sans-serif">'+esc(lbl)+'</text>');
+
+        // Screen code badge — matches opaque COLORS.blue (#457AF2)
+        if (n.screenCode) {
+          var bw2 = n.screenCode.length * 4.6 + 8;
+          parts.push('<rect x="'+(n.x+3)+'" y="'+(n.y-7)+'" width="'+bw2+'" height="11" rx="3" fill="#457AF2"/>');
+          parts.push('<text x="'+(n.x+7)+'" y="'+(n.y-1.5)+'" fill="white" font-size="5.5" font-family="Inter,sans-serif">'+esc(n.screenCode)+'</text>');
+        }
+      });
+
+      var svgStr = '<svg xmlns="http://www.w3.org/2000/svg" width="'+vw+'" height="'+vh+'" viewBox="0 0 '+dims.tw+' '+dims.th+'">'
+        + '<defs><marker id="arr" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="5" markerHeight="5" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#5A6C90"/></marker></defs>'
+        + parts.join('')
+        + '</svg>';
+
+      box.innerHTML = svgStr;
+
+      var nc = parsed.nodes.length, ec = parsed.edges.length;
+      var sc = parsed.nodes.filter(function(n) { return n.screenCode; }).length;
+      countEl.textContent = nc + '개 노드 · ' + ec + '개 연결' + (sc ? ' · 화면코드 ' + sc + '개' : '');
+    }
+
+    // Debounced preview
+    var debounceTimer;
+    document.getElementById('flow-code').addEventListener('input', function() {
+      clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(function() {
+        renderPreview(document.getElementById('flow-code').value);
+      }, 280);
+    });
+
+    // Initial render after layout settles
+    setTimeout(function() {
+      renderPreview(document.getElementById('flow-code').value);
+    }, 80);
+
+    // ── Actions ───────────────────────────────────────────────
+    document.getElementById('create').addEventListener('click', function() {
+      document.getElementById('status').textContent = '';
+      parent.postMessage({
+        pluginMessage: {
+          type: 'create-flowchart',
+          code: document.getElementById('flow-code').value,
+          screenMap: document.getElementById('screen-map').value,
+          direction: document.getElementById('direction').value,
+          lineMode: document.getElementById('line-mode').value,
+          gapX: Number(document.getElementById('gap-x').value) || 110,
+          gapY: Number(document.getElementById('gap-y').value) || 70,
+          roundValues: document.getElementById('round-values').checked,
+          screenPills: document.getElementById('screen-pills').checked
+        }
+      }, '*');
+    });
+
+    document.getElementById('cancel').addEventListener('click', function() {
+      parent.postMessage({ pluginMessage: { type: 'cancel' } }, '*');
+    });
+
+    window.onmessage = function(event) {
+      var msg = event.data.pluginMessage;
+      if (!msg) return;
+      if (msg.type === 'error') {
+        document.getElementById('status').textContent = msg.message;
+      }
+    };
+  </script>
+</body>
+</html>
