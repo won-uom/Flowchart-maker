@@ -254,18 +254,14 @@ function assignRanks(flow) {
 }
 
 function measureNode(node) {
-  var lines = normalizeLabel(node.label).split("\n");
-  var maxChars = 0;
-  lines.forEach(function (line) {
-    if (line.length > maxChars) maxChars = line.length;
-  });
-
-  var width = Math.max(128, Math.min(260, maxChars * 11 + 44));
-  var height = Math.max(56, lines.length * 20 + 30);
+  // Process nodes share one predictable size. A 180x72 frame comfortably
+  // supports one to three centered 13px lines and keeps columns consistent.
+  var width = 180;
+  var height = 72;
 
   if (node.type === "terminator") {
-    width = Math.max(126, Math.min(250, maxChars * 11 + 50));
-    height = Math.max(48, lines.length * 20 + 28);
+    width = 160;
+    height = 56;
   }
   if (node.type === "decision") {
     // Fixed size: text adapts (font reduction + wrapping) inside the diamond
@@ -495,6 +491,20 @@ async function createDecisionLabel(label, nodeWidth, nodeHeight) {
   return result;
 }
 
+async function createProcessLabel(label, nodeWidth) {
+  var text = figma.createText();
+  text.fontName = await loadFont("Medium");
+  text.fontSize = 13;
+  text.lineHeight = { value: 18, unit: "PIXELS" };
+  text.textAlignHorizontal = "CENTER";
+  text.textAlignVertical = "CENTER";
+  text.fills = [solid(COLORS.text)];
+  text.textAutoResize = "HEIGHT";
+  text.resize(Math.max(80, nodeWidth - 28), 24);
+  text.characters = normalizeLabel(label);
+  return text;
+}
+
 async function createNodeFrame(node, options) {
   var frame = figma.createFrame();
   frame.name = node.id + "." + node.type;
@@ -527,6 +537,8 @@ async function createNodeFrame(node, options) {
     frame.fills = [solid(COLORS.blueSoft)];
     frame.strokes = [solid(COLORS.blue)];
     frame.strokeWeight = 1.5;
+    frame.paddingTop = 8;
+    frame.paddingBottom = 8;
   }
 
   if (node.type === "decision") {
@@ -546,6 +558,8 @@ async function createNodeFrame(node, options) {
   if (node.type === "decision") {
     // Auto-fitting text: shrinks font and wraps to stay inside the diamond
     label = await createDecisionLabel(node.label, node.width, node.height);
+  } else if (node.type === "process") {
+    label = await createProcessLabel(node.label, node.width);
   } else {
     label = await createTextNode(normalizeLabel(node.label), 13, "Medium", COLORS.text);
   }
@@ -959,6 +973,42 @@ async function createVectorEdge(edge, nodesById, root, options, routingContext) 
   }
 }
 
+function getNativeConnectorMagnets(fromNode, toNode, edge) {
+  if (!fromNode || !toNode) return { start: "AUTO", end: "AUTO" };
+  if (edge.feedback || fromNode.rank >= toNode.rank) {
+    return { start: "BOTTOM", end: "BOTTOM" };
+  }
+
+  var fromCenter = nodeCenter(fromNode);
+  var toCenter = nodeCenter(toNode);
+
+  // When the source is left of the destination, explicitly enter through
+  // the destination's left edge. This prevents FigJam from choosing TOP.
+  if (fromCenter.x < toNode.x) return { start: "RIGHT", end: "LEFT" };
+  if (fromCenter.x > toNode.x + toNode.width) return { start: "LEFT", end: "RIGHT" };
+  if (fromCenter.y < toNode.y) return { start: "BOTTOM", end: "TOP" };
+  if (fromCenter.y > toNode.y + toNode.height) return { start: "TOP", end: "BOTTOM" };
+
+  return { start: "AUTO", end: "AUTO" };
+}
+
+function applyNativeCaptionBackground(connector) {
+  if (!connector) return false;
+  if (connector.text) {
+    try {
+      connector.text.fills = [solid(COLORS.white)];
+    } catch (ignoreTextFill) {}
+  }
+  if (!connector.textBackground) return false;
+  try {
+    connector.textBackground.fills = [solid(COLORS.gray, 0.96)];
+    connector.textBackground.cornerRadius = 4;
+    return true;
+  } catch (ignoreBackground) {
+    return false;
+  }
+}
+
 // Tries native connectors first (works in FigJam); falls back to vector SVG if unavailable.
 async function createFigJamConnector(edge, nodesById, nodeFrames, root, options, routingContext) {
   if (!figma.createConnector) {
@@ -969,17 +1019,14 @@ async function createFigJamConnector(edge, nodesById, nodeFrames, root, options,
   try {
     var fromNode = nodesById[edge.from];
     var toNode = nodesById[edge.to];
-    // For backwards connections, anchor to bottom so FigJam routes below the flowchart
-    var isBackward = fromNode && toNode && fromNode.rank > toNode.rank;
-    var startMagnet = isBackward ? "BOTTOM" : "AUTO";
-    var endMagnet = isBackward ? "BOTTOM" : "AUTO";
+    var magnets = getNativeConnectorMagnets(fromNode, toNode, edge);
 
     connector = figma.createConnector();
     connector.name = "connector." + edge.from + "_to_" + edge.to;
     connector.connectorLineType = "ELBOWED";
     if ("cornerRadius" in connector) connector.cornerRadius = 0;
-    connector.connectorStart = { endpointNodeId: nodeFrames[edge.from].id, magnet: startMagnet };
-    connector.connectorEnd = { endpointNodeId: nodeFrames[edge.to].id, magnet: endMagnet };
+    connector.connectorStart = { endpointNodeId: nodeFrames[edge.from].id, magnet: magnets.start };
+    connector.connectorEnd = { endpointNodeId: nodeFrames[edge.to].id, magnet: magnets.end };
     connector.connectorEndStrokeCap = "ARROW_LINES";
     connector.strokes = [solid(COLORS.gray)];
     connector.strokeWeight = 1.5;
@@ -988,6 +1035,7 @@ async function createFigJamConnector(edge, nodesById, nodeFrames, root, options,
       connector.text.fontName = await loadFont("Semi Bold");
       connector.text.characters = edge.label;
       connector.text.fontSize = 14;
+      applyNativeCaptionBackground(connector);
     }
   } catch (error) {
     if (connector) connector.remove();

@@ -573,15 +573,17 @@ D4 -->|오류| E1
       });
 
       nodes.forEach(function(n) {
-        var lines = n.label.split('\n');
-        var maxC = Math.max.apply(null, lines.map(function(l) { return l.length; }));
         if (n.type === 'decision') {
           // Fixed size in preview (matches 130×88 in code.js)
           n.w = 58;
           n.h = 40;
+        } else if (n.type === 'terminator') {
+          n.w = 72;
+          n.h = 26;
         } else {
-          n.w = Math.max(52, Math.min(110, maxC * 5 + 18));
-          n.h = Math.max(24, lines.length * 10 + 12);
+          // Fixed process size mirrors the 180×72 Figma/FigJam node.
+          n.w = 80;
+          n.h = 32;
         }
       });
 

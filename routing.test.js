@@ -26,7 +26,9 @@ vm.runInContext(
       connectorPoints,
       getEdgeLabelPlacement,
       segmentHitsNode,
-      shouldUseNativeConnectors
+      shouldUseNativeConnectors,
+      getNativeConnectorMagnets,
+      applyNativeCaptionBackground
     };
   `,
   context
@@ -51,6 +53,18 @@ assert.equal(
   "explicit vector mode should remain available in FigJam"
 );
 
+{
+  const connector = { text: {}, textBackground: {} };
+  assert.equal(api.applyNativeCaptionBackground(connector), true);
+  assert.equal(connector.textBackground.cornerRadius, 4);
+  assert.equal(connector.textBackground.fills[0].opacity, 0.96);
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(connector.text.fills[0].color)),
+    { r: 1, g: 1, b: 1 },
+    "native connector captions should use white text"
+  );
+}
+
 function prepare(code) {
   const flow = api.parseFlow(code, "");
   api.layoutFlow(flow, options);
@@ -59,6 +73,43 @@ function prepare(code) {
     flow.nodeById[node.id] = node;
   });
   return flow;
+}
+
+{
+  const flow = prepare(`
+flowchart LR
+A["한 줄"]
+B["두 줄\\n텍스트"]
+C["세 줄\\n텍스트\\n예시"]
+A --> B
+B --> C
+`);
+  flow.nodes.forEach((node) => {
+    assert.equal(node.width, 180, "process nodes should use one shared width");
+    assert.equal(node.height, 72, "process nodes should use one shared height");
+  });
+}
+
+{
+  const edge = { feedback: false };
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(api.getNativeConnectorMagnets(
+      { x: 0, y: 0, width: 180, height: 72, rank: 0 },
+      { x: 300, y: 240, width: 180, height: 72, rank: 1 },
+      edge
+    ))),
+    { start: "RIGHT", end: "LEFT" },
+    "left-to-right FigJam lines should enter the destination from the left"
+  );
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(api.getNativeConnectorMagnets(
+      { x: 300, y: 0, width: 180, height: 72, rank: 0 },
+      { x: 300, y: 240, width: 180, height: 72, rank: 1 },
+      edge
+    ))),
+    { start: "BOTTOM", end: "TOP" },
+    "vertically stacked FigJam lines should use bottom-to-top magnets"
+  );
 }
 
 {
